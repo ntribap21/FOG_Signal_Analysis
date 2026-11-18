@@ -739,7 +739,7 @@ def train(paths, output, test_size=0.25, seed=42, *, kernel='rbf', C=1.0, gamma=
     resolved_cw = _resolve_svm_class_weight(class_weight, fog_weight_ratio)
     train_idx, test_idx = _split(data, test_size, seed, test_subjects)
     steps = [
-        ('imputer', SimpleImputer(strategy='median', add_indicator=True, keep_empty_features=True)),
+        ('imputer', SimpleImputer(strategy='median', add_indicator=False, keep_empty_features=True)),
         ('scaler', StandardScaler()),
     ]
     if cfs:
@@ -1169,7 +1169,7 @@ def train_loso(
     _write_json(output / 'run_status.json', {'status': 'running', 'completed_subjects': []})
 
     steps = [
-        ('imputer', SimpleImputer(strategy='median', add_indicator=True, keep_empty_features=True)),
+        ('imputer', SimpleImputer(strategy='median', add_indicator=False, keep_empty_features=True)),
         ('scaler', StandardScaler()),
     ]
     if cfs:
@@ -1243,19 +1243,13 @@ def train_loso(
             }
             _write_json(directory / 'selected_parameters.json', selected)
 
+
         # Bước 6: Train lại bằng toàn bộ outer training subjects với cặp (C, gamma) đã chọn, rồi đánh giá trên outer test
         model = clone(pipeline).set_params(svm__C=selected['C'], svm__gamma=selected['gamma'])
         model.fit(X[train_idx], y[train_idx])
         scores = model.decision_function(X[test_idx])
         threshold = selected['decision_threshold']
-        raw_predicted = (scores > threshold).astype(np.int8)
-        # Bước 6: Train lại bằng toàn bộ outer training subjects với cặp (C, gamma) đã chọn, rồi đánh giá trên outer test
-        model = clone(pipeline).set_params(svm__C=selected['C'], svm__gamma=selected['gamma'])
-        model.fit(X[train_idx], y[train_idx])
-        scores = model.decision_function(X[test_idx])
-        threshold = selected['decision_threshold']
-        best_median = selected['median_filter_window']
-        
+        best_median = selected['median_filter_window']  
         raw_predicted = (scores > threshold).astype(np.int8)
         predicted = apply_median_postprocessing(manifest.iloc[test_idx], raw_predicted, best_median)
 

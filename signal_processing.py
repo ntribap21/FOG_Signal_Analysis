@@ -15,13 +15,14 @@ except ImportError:
     _trapezoid_integral = np.trapz
 
 from feature_registry import (
-    BASE, GROUPS, DAPHNET_SENSORS, FOG_STAR_SENSORS,
+    BASE, GROUPS, DAPHNET_SENSORS, FOG_STAR_SENSORS, ALL_SENSORS,
     options, serialize_options, DWT_FEATURES, axis_names,
     window_names, feature_names, axis_extra, window_extra,
     temporal_extra, wavelet_module
 )
 PIPELINE_VERSION = 'original14-unified-v1'
-GUI_SENSORS = DAPHNET_SENSORS + FOG_STAR_SENSORS
+GUI_SENSORS = DAPHNET_SENSORS
+ALL_GUI_SENSORS = ALL_SENSORS
 GUI_AXES = ('Forward', 'Vertical', 'Lateral')
 DAPHNET_COLUMNS = ['Time_ms'] + [f'{s}_{a}_mg' for s in DAPHNET_SENSORS for a in GUI_AXES] + ['Label']
 FOG_STAR_COLUMNS = ['Time_ms'] + [f'{s}_{a}_mg' for s in FOG_STAR_SENSORS for a in GUI_AXES] + ['Label']
@@ -36,6 +37,24 @@ FOG_STAR_SIGNAL_COLS = [
     for mod in FOG_STAR_MODALITIES
     for ax in FOG_STAR_AXES
 ]
+
+
+def interpolate_short_gaps(df, signal_cols, max_gap_samples):
+    out = df.copy()
+
+    for col in signal_cols:
+        x = pd.to_numeric(out[col], errors='coerce')
+        x = x.replace([np.inf, -np.inf], np.nan)
+
+        out[col] = x.interpolate(
+            method='linear',
+            limit=max_gap_samples,
+            limit_area='inside'
+        )
+
+    return out
+
+
 def read_fog_star_csv(csv_path, subject_filter=None, max_interp_gap_sec=0.25, fs=60.0):
     df = pd.read_csv(csv_path)
     df.columns = [c.strip() for c in df.columns]
@@ -55,19 +74,51 @@ def read_fog_star_csv(csv_path, subject_filter=None, max_interp_gap_sec=0.25, fs
 
     df['Subject_ID'] = df['subjectID'].apply(lambda x: f"S{int(x):02d}")
     task_col = df['taskID'] if 'taskID' in df.columns else 1
+    session_col = (
+        df['sessionID']
+        if 'sessionID' in df.columns
+        else pd.Series(1, index=df.index)
+    )
+
     df['Recording_ID'] = [
-        f"S{int(s):02d}T{int(t):02d}" for s, t in zip(df['subjectID'], task_col)
+        f"S{int(s):02d}"
+        f"Session{int(sess):02d}"
+        f"Task{int(t):02d}"
+        for s, sess, t in zip(
+            df['subjectID'],
+            session_col,
+            task_col
+        )
     ]
 
-    # Đọc trực tiếp nhãn 'fog' (0 hoặc 1), không dùng hàm ánh xạ của Daphnet
-    fog_vals = pd.to_numeric(df['fog'], errors='raise').fillna(0).astype(np.int8)
+    fog_vals = pd.to_numeric(
+        df['fog'], errors='coerce'
+    )
+
+    if fog_vals.isna().any():
+        raise ValueError(
+            "FoG-STAR chứa nhãn fog bị thiếu. "
+            "Không tự động chuyển missing thành Non-FOG."
+        )
+
+    if not fog_vals.isin([0, 1]).all():
+        raise ValueError(
+            "Cột fog chỉ được chứa 0 hoặc 1."
+        )
+
+    df['Binary_Label'] = fog_vals.astype(np.int8)
+    df['Label'] = df['Binary_Label']
+    df['Original_Label'] = np.where(
+        df['Binary_Label'] == 1, 2, 1
+    )
+    df['Valid_Experiment'] = True
+
     if not fog_vals.isin([0, 1]).all():
         raise ValueError("Cột 'fog' của FoG-STAR chỉ được chứa 0 hoặc 1.")
     df['Binary_Label'] = fog_vals
     df['Label'] = fog_vals
     df['Original_Label'] = np.where(df['Binary_Label'] == 1, 2, 1)
     df['Valid_Experiment'] = True
-
     max_gap_samples = int(round(max_interp_gap_sec * fs))
     processed_segments = []
     segment_counter = 0
@@ -90,16 +141,13 @@ def read_fog_star_csv(csv_path, subject_filter=None, max_interp_gap_sec=0.25, fs
         for chunk in sub_chunks:
             if len(chunk) < int(2.0 * fs):
                 continue
-            chunk = chunk.copy().reset_index(drop=True)
-            # Khử Inf và nội suy + bfill + ffill để đảm bảo 0% NaN
-            chunk[FOG_STAR_SIGNAL_COLS] = (
-                chunk[FOG_STAR_SIGNAL_COLS]
-                .astype(float)
-                .replace([np.inf, -np.inf], np.nan)
-                .interpolate(method='linear', limit=max_gap_samples, limit_direction='both', axis=0)
-                .bfill(axis=0)
-                .ffill(axis=0)
+            chunk = chunk.copy().reset_index(drop=True)            
+            chunk[FOG_STAR_SIGNAL_COLS] = interpolate_short_gaps(
+                chunk,
+                FOG_STAR_SIGNAL_COLS,
+                max_gap_samples
             )
+
             valid_mask = chunk[FOG_STAR_SIGNAL_COLS].notna().all(axis=1).to_numpy()
             if not valid_mask.all():
                 edges = np.diff(np.r_[False, valid_mask, False].astype(int))
@@ -159,12 +207,62 @@ def adaptive_sliding_windows(segments, fs, window_sec=2.0, overlap_pct=50.0, lab
                 'Binary_Label': int(y_win),
                 'Label': int(y_win),
             }
-            for extra_col in ('taskID', 'activity', 'fog_severity'):
-                if extra_col in seg_df.columns:
-                    vals = seg_df[extra_col].iloc[start_idx:end_idx]
-                    meta[extra_col] = int(vals.mode().iloc[0]) if not vals.empty else 0
+            
+        
+            # Giữ metadata theo cửa sổ; tránh mode() trên dữ liệu toàn NaN.
+            for extra_col in (
+                'taskID', 'task_id', 'activity', 'fog_severity',
+                'sessionID', 'subjectID', 'subject_id'
+            ):
+                if extra_col not in seg_df.columns:
+                    continue
 
-            # ĐÃ SỬA THỤT LỀ: Chỉ append 1 lần cho mỗi cửa sổ!
+                vals = seg_df[extra_col].iloc[start_idx:end_idx]
+                vals = pd.to_numeric(vals, errors='coerce').dropna()
+
+                if vals.empty:
+                    meta[extra_col] = -1
+                else:
+                    mode_values = vals.mode()
+                    meta[extra_col] = mode_values.iloc[0]
+
+            # Subtype chỉ xét những mẫu thực sự là FOG.
+            if 'fog_severity' in seg_df.columns:
+                fog_mask = (w_labels == 1)
+                severity = pd.to_numeric(
+                    seg_df['fog_severity'].iloc[start_idx:end_idx],
+                    errors='coerce'
+                ).to_numpy(dtype=float)
+
+                valid_severity = severity[
+                    fog_mask & np.isfinite(severity) & (severity >= 0)
+                ]
+
+                if len(valid_severity) == 0:
+                    meta['Severity_Label'] = -1
+                    meta['Severity_Purity'] = 0.0
+                    meta['Pure_Subtype'] = 0
+                else:
+                    values, counts = np.unique(
+                        valid_severity.astype(int),
+                        return_counts=True
+                    )
+                    winner = int(np.argmax(counts))
+                    meta['Severity_Label'] = int(values[winner])
+                    meta['Severity_Purity'] = float(
+                        counts[winner] / len(valid_severity)
+                    )
+
+                    # Pure chỉ khi tất cả mẫu FOG có subtype hợp lệ
+                    # đều thuộc cùng một subtype.
+                    meta['Pure_Subtype'] = int(
+                        len(values) == 1
+                        and len(valid_severity) == int(np.sum(fog_mask))
+                    )
+            else:
+                meta['Severity_Label'] = -1
+                meta['Severity_Purity'] = 0.0
+                meta['Pure_Subtype'] = 0
             windows_meta.append(meta)
             windows_data.append(seg_df.iloc[start_idx:end_idx])
             win_id += 1
@@ -235,10 +333,9 @@ class ProcessingEngine:
         for name,value in config['controls'].items(): setattr(self,name,FrozenControl(value))
 
     def get_sensor_columns(self):
-
         return [
             f"{s}_{a}_mg"
-            for s in GUI_SENSORS
+            for s in ALL_GUI_SENSORS
             for a in GUI_AXES
         ]
     def get_dataframe_time_array(self, dataframe, sampling_rate):
@@ -551,72 +648,217 @@ class ProcessingEngine:
                 row.update({key:f[key] for key in axis_names(config)});row.update(shared);rows.append(row)
         return pd.DataFrame(rows)
 
+
 def gui_read_raw(path):
+
     path = Path(path)
+
     if path.suffix.lower() == '.txt':
         frame = pd.read_csv(path, sep=r'\s+', header=None)
         if frame.shape[1] != 11:
             raise ValueError('DAPHNET TXT cần đúng 11 cột.')
         frame.columns = DAPHNET_COLUMNS
-        expected_cols = DAPHNET_COLUMNS
+        profile = 'DAPHNET'
+        source_fs = 64.0
+
     else:
-        frame = pd.read_csv(path)
-        if set(FOG_STAR_COLUMNS).issubset(frame.columns):
-            expected_cols = FOG_STAR_COLUMNS
-        elif set(DAPHNET_COLUMNS).issubset(frame.columns):
-            expected_cols = DAPHNET_COLUMNS
+        raw = pd.read_csv(path)
+        raw.columns = [str(c).strip() for c in raw.columns]
+
+        # FoG-STAR: raw 24-channel schema
+        if all(c in raw.columns for c in FOG_STAR_SIGNAL_COLS):
+            frame = pd.DataFrame(index=raw.index)
+
+            time_col = next(
+                (c for c in ('time', 'timestamp', 'Time_s', 'Time_ms')
+                 if c in raw.columns),
+                None
+            )
+            if time_col is None:
+                raise ValueError('FoG-STAR thiếu cột time/timestamp.')
+
+            t = pd.to_numeric(raw[time_col], errors='raise').to_numpy(float)
+            if time_col == 'Time_ms':
+                time_ms = t
+            elif time_col == 'Time_s' or np.nanmedian(np.diff(t)) < 1.0:
+                time_ms = t * 1000.0
+            else:
+                time_ms = t
+
+            frame['Time_ms'] = time_ms
+
+            # Chuyển tên trục raw x/y/z sang tên trục GUI.
+            axis_map = {
+                'x': 'Forward',
+                'y': 'Vertical',
+                'z': 'Lateral',
+            }
+            pos_map = {'ankleL': 'AnkleL', 'ankleR': 'AnkleR', 'back': 'Back', 'wrist': 'Wrist'}
+            mod_map = {'acc': 'Acc', 'gyro': 'Gyro'}
+            for pos in FOG_STAR_POSITIONS:
+                for modality in FOG_STAR_MODALITIES:
+                    sensor = f'{pos_map[pos]}_{mod_map[modality]}'
+                    for raw_axis, gui_axis in axis_map.items():
+                        raw_col = f'{pos}_{modality}_{raw_axis}'
+                        gui_col = f'{sensor}_{gui_axis}_mg'
+                        frame[gui_col] = pd.to_numeric(
+                            raw[raw_col], errors='coerce'
+                        )
+            if 'fog' not in raw.columns:
+                raise ValueError("FoG-STAR thiếu cột 'fog'.")
+
+            fog = pd.to_numeric(raw['fog'], errors='coerce')
+            if fog.isna().any() or not fog.isin([0, 1]).all():
+                raise ValueError("Cột fog phải đầy đủ và chỉ chứa 0/1.")
+
+            frame['Label'] = fog.astype(np.int8)
+
+            # Giữ lại metadata để phục vụ phân loại subtype.
+            for col in ('subjectID', 'subject_id', 'sessionID',
+                        'taskID', 'task_id', 'activity', 'fog_severity'):
+                if col in raw.columns:
+                    frame[col] = raw[col].to_numpy()
+
+            profile = 'FOG_STAR'
+            source_fs = 60.0
+
+        elif set(FOG_STAR_COLUMNS).issubset(raw.columns):
+            extra_cols = [
+                c for c in ('subjectID', 'subject_id', 'sessionID', 'taskID', 'task_id', 'activity', 'fog_severity')
+                if c in raw.columns
+            ]
+            frame = raw[FOG_STAR_COLUMNS + extra_cols].copy()
+            if frame['Label'].isin([1, 2]).all() and not frame['Label'].isin([0]).any():
+                for c in FOG_STAR_COLUMNS:
+                    if c not in ('Time_ms', 'Label'):
+                        frame[c] = pd.to_numeric(frame[c], errors='coerce') / 1000.0
+                frame['Label'] = (pd.to_numeric(frame['Label'], errors='raise') == 2).astype(np.int8)
+            profile = 'FOG_STAR'
+            source_fs = 60.0
+
+        # Daphnet CSV 
+        elif set(DAPHNET_COLUMNS).issubset(raw.columns):
+            frame = raw[DAPHNET_COLUMNS].copy()
+            profile = 'DAPHNET'
+            source_fs = 64.0
+
         else:
             raise ValueError(
-                'CSV không khớp 9 kênh DAPHNET hoặc 24 kênh FoG-STAR. '
-                'Nếu là sensor_data.csv gốc, hãy chạy split_fog_star.py trước.'
+                'CSV không khớp FoG-STAR raw 24 kênh hoặc Daphnet schema.'
             )
-        frame = frame[expected_cols].copy()
 
     if len(frame) < 2:
         raise ValueError('Bản ghi cần ít nhất 2 mẫu.')
-    for col in expected_cols:
-        frame[col] = pd.to_numeric(frame[col], errors='raise')
-    if not np.isfinite(frame.to_numpy(float)).all():
-        raise ValueError('Raw chứa NaN/Inf.')
-    if not frame.Label.isin([0, 1, 2]).all():
-        raise ValueError('Nhãn phải là 0, 1 hoặc 2.')
 
-    dt = np.diff(frame.Time_ms.to_numpy(float) / 1000.0)
-    if not np.all(dt > 0):
+    frame['Time_ms'] = pd.to_numeric(frame['Time_ms'], errors='raise')
+    dt = np.diff(frame['Time_ms'].to_numpy(float) / 1000.0)
+
+    if not np.all(np.isfinite(dt)) or not np.all(dt > 0):
         raise ValueError('Timestamp phải tăng nghiêm ngặt.')
+
     median_dt = float(np.median(dt))
-    if np.isclose(median_dt, 1.0 / 64.0, rtol=0.05):
-        frame.attrs['source_fs'] = 64.0
-        frame.attrs['profile'] = 'DAPHNET'
-    elif np.isclose(median_dt, 1.0 / 60.0, rtol=0.05):
-        frame.attrs['source_fs'] = 60.0
-        frame.attrs['profile'] = 'FOG_STAR'
+    measured_fs = 1.0 / median_dt
+
+    if not np.isclose(measured_fs, source_fs, rtol=0.05):
+        raise ValueError(
+            f'Fs không khớp profile {profile}: đo được {measured_fs:.3f} Hz.'
+        )
+
+    signal_cols = [
+        c for c in frame.columns
+        if c not in (
+            'Time_ms', 'Label', 'subjectID', 'subject_id', 
+            'sessionID', 'taskID', 'task_id', 'activity', 'fog_severity'
+        )
+    ]
+
+    for col in signal_cols:
+        frame[col] = pd.to_numeric(frame[col], errors='coerce')
+
+    frame[signal_cols] = frame[signal_cols].replace(
+        [np.inf, -np.inf], np.nan
+    )
+
+    # Chỉ nội suy khoảng ngắn; không bfill/ffill toàn bộ khoảng mất dữ liệu.
+    max_gap = max(1, int(round(0.25 * measured_fs)))
+    frame[signal_cols] = frame[signal_cols].interpolate(
+        method='linear', limit=max_gap, limit_area='inside'
+    )
+
+    if frame[signal_cols].isna().any().any():
+        raise ValueError(
+            'Raw còn khoảng thiếu tín hiệu dài hơn 0.25 giây. '
+            'Hãy tách/loại đoạn lỗi trước khi xử lý.'
+        )
+
+    if profile == 'DAPHNET':
+        if not frame['Label'].isin([0, 1, 2]).all():
+            raise ValueError('Daphnet Label phải là 0, 1 hoặc 2.')
     else:
-        raise ValueError(f'Bước thời gian không khớp 64 Hz hoặc 60 Hz (median dt={median_dt:.5f}s).')
+        if not frame['Label'].isin([0, 1]).all():
+            raise ValueError('FoG-STAR fog phải là 0 hoặc 1.')
+
+    frame.attrs['source_fs'] = measured_fs
+    frame.attrs['profile'] = profile
     return frame
 
 
 def gui_labels(frame):
-    source_fs = frame.attrs.get('source_fs', 64.0)
-    profile = frame.attrs.get('profile', 'DAPHNET')
+    """Chuẩn hóa nhãn GUI nhưng giữ khác biệt giữa hai dataset."""
     frame = frame.copy()
-    frame.attrs['source_fs'] = source_fs
+    profile = frame.attrs.get('profile', 'DAPHNET')
+    source_fs = frame.attrs.get('source_fs', 64.0)
+
     frame.attrs['profile'] = profile
-    frame['Original_Label'] = frame.Label
-    frame['Binary_Label'] = frame.Label.map({0: 'Outside Experiment', 1: 0., 2: 1.})
-    frame['Valid_Experiment'] = frame.Label.isin([1, 2])
+    frame.attrs['source_fs'] = source_fs
+
+    if profile == 'FOG_STAR':
+        # FoG-STAR đã có nhãn binary 0=Non-FOG, 1=FOG.
+        label = pd.to_numeric(frame['Label'], errors='raise')
+        if not label.isin([0, 1]).all():
+            raise ValueError('FoG-STAR Label phải là 0/1.')
+
+        frame['Original_Label'] = label.astype(np.int8)
+        frame['Binary_Label'] = label.astype(np.int8)
+        frame['Valid_Experiment'] = True
+        return frame
+
+    # Daphnet: 0=outside, 1=Non-FOG, 2=FOG.
+    label = pd.to_numeric(frame['Label'], errors='raise')
+    if not label.isin([0, 1, 2]).all():
+        raise ValueError('Daphnet Label phải là 0/1/2.')
+
+    frame['Original_Label'] = label.astype(np.int8)
+    frame['Binary_Label'] = label.map({1: 0, 2: 1})
+    frame['Valid_Experiment'] = label.isin([1, 2])
     return frame
 
 
 def gui_split(frame, fs=64., valid_only=False):
     if frame is None or frame.empty:
         return []
+    
     fs = float(frame.attrs.get('source_fs', fs) or 64.0)
-    data = frame.loc[frame.Original_Label.isin([1, 2])].copy() if valid_only else frame.copy()
+    profile = frame.attrs.get('profile', 'DAPHNET')
+    if valid_only:
+        if profile == 'FOG_STAR':
+            # Cả Non-FOG (0) và FOG (1) đều thuộc thí nghiệm.
+            data = frame.copy()
+        else:
+            # Daphnet: loại label 0 = outside experiment.
+            data = frame.loc[
+                frame.Original_Label.isin([1, 2])
+            ].copy()
+    else:
+        data = frame.copy()
+
     if data.empty:
         return []
     t = data.Time_ms.to_numpy(float) / 1000.0
-    valid = data.Original_Label.isin([1, 2]).to_numpy()
+    if profile == 'FOG_STAR':
+        valid = np.ones(len(data), dtype=bool)
+    else:
+        valid = data.Original_Label.isin([1, 2]).to_numpy()
     boundaries = np.flatnonzero((np.diff(t) > 1.5 / fs) | (valid[1:] != valid[:-1])) + 1
     return [
         (i + 1, part.copy())
@@ -629,18 +871,23 @@ def gui_split(frame, fs=64., valid_only=False):
 
 def _select_scope(frame, config):
     source_fs = float(config.get('source_fs', frame.attrs.get('source_fs', 64.0)))
+    profile = frame.attrs.get('profile', 'DAPHNET')
     scope = config['selection']
     mask = np.ones(len(frame), bool)
+    valid_exp = np.ones(len(frame), bool) if profile == 'FOG_STAR' else frame.Original_Label.isin([1, 2]).to_numpy()
     if scope['mode'] == 0:
-        mask &= frame.Original_Label.isin([1, 2]).to_numpy()
+        mask &= valid_exp
     if scope['mode'] == 1:
         if scope['end'] <= scope['start']:
             raise ValueError('End phải lớn hơn Start.')
         t = frame.Time_ms.to_numpy() / 1000.0
         mask &= (t >= scope['start']) & (t <= scope['end'])
     if scope['exclude_zero']:
-        mask &= frame.Original_Label.isin([1, 2]).to_numpy()
-    return gui_split(frame.loc[mask], source_fs)
+        mask &= valid_exp
+    selected = frame.loc[mask].copy()
+    selected.attrs['source_fs'] = source_fs
+    selected.attrs['profile'] = profile
+    return gui_split(selected, source_fs)
 
 
 def _append_trunk_posture_branch(frame, fs, config):
@@ -664,6 +911,11 @@ def _append_trunk_posture_branch(frame, fs, config):
         filtered, _ = signal.sosfilt(sos, values, zi=zi)
         data[target] = filtered
     return data
+
+def gui_signal_scale(sensor, frame=None):
+    if sensor in FOG_STAR_SENSORS or str(sensor).endswith(('_Acc', '_Gyro')):
+        return 1.0
+    return 1.0 / 1000.0
 
 def gui_process(runs, config):
     config = Config.from_dict(config)
@@ -712,8 +964,20 @@ def gui_windows(runs,config,fs):
             for start in range(0,len(part)-size+1,step):
                 end=start+size;wid=len(items)+1
                 label,ratio=engine.assign_window_label(y[start:end])
-                items.append({'Window_ID':wid,'Time':t[start:end].copy(),
-                              'Signals':{col:part[col].to_numpy(float)[start:end].copy()/1000 for col in columns}})
+                
+                scale = gui_signal_scale(sensor, part)
+
+                items.append({
+                    'Window_ID': wid,
+                    'Time': t[start:end].copy(),
+                    'Signals': {
+                        col: (
+                            part[col].to_numpy(float)[start:end].copy()
+                            * scale
+                        )
+                        for col in columns
+                    }
+                })
                 meta.append({'Window_ID':wid,'Segment_ID':sid,'Start_Index':start,'End_Index':end-1,
                              'Start_Time':float(t[start]),'End_Time':float(t[end-1]),'Samples':size,
                              'Binary_Label':int(label),'FOG_Ratio':ratio})
@@ -783,9 +1047,12 @@ def _canonicalize_dict(config):
         fs = float(c['target_fs_spinbox']) if c['resample_checkbox'] else source_fs
         if not np.isfinite(fs) or fs<16:raise ValueError('Export features cần Fs >= 16 Hz.')
         sensors=result.get('sensors',[c['windowing_sensor_combo']]);axes=result.get('axes',[a for a,k in zip(GUI_AXES,['windowing_axis_x_checkbox','windowing_axis_y_checkbox','windowing_axis_z_checkbox']) if c[k]])
-        if not sensors or len(set(sensors))!=len(sensors) or any(s not in GUI_SENSORS for s in sensors):raise ValueError('Chọn 1–3 vị trí cảm biến.')
-        if not axes or len(set(axes))!=len(axes) or any(a not in GUI_AXES for a in axes):raise ValueError('Chọn 1–3 trục.')
-        result['sensors']=[s for s in GUI_SENSORS if s in sensors];result['axes']=[a for a in GUI_AXES if a in axes]
+        if not sensors or len(set(sensors)) != len(sensors) or any(s not in ALL_GUI_SENSORS for s in sensors):
+            raise ValueError('Chọn vị trí cảm biến hợp lệ.')
+        if not axes or len(set(axes)) != len(axes) or any(a not in GUI_AXES for a in axes):
+            raise ValueError('Chọn 1–3 trục.')
+        result['sensors'] = [s for s in ALL_GUI_SENSORS if s in sensors]
+        result['axes'] = [a for a in GUI_AXES if a in axes]
         if not 0<=c['window_overlap_spinbox']<100 or round(c['window_length_spinbox']*fs)<2:raise ValueError('Window/overlap không hợp lệ.')
         if c['filter_checkbox']:
             lo=c['cutoff_1_spinbox'];hi=c['cutoff_2_spinbox']
@@ -904,49 +1171,17 @@ def gui_select(frame,config):
 
 def prepare_recording(path, config):
     path = Path(path)
-
-    if path.suffix.lower() == '.csv':
-        header_cols = set(pd.read_csv(path, nrows=1).columns.str.strip())
-        if 'fog' in header_cols or 'ankleL_acc_x' in header_cols:
-            fs = 60.0
-            segments = read_fog_star_csv(path, fs=fs)
-            c = config['controls']
-            filtered_segments = [
-                (sid, bandpass_and_detrend_segment(
-                    seg_df, FOG_STAR_SIGNAL_COLS, fs=fs,
-                    lowcut=float(c.get('cutoff_1_spinbox', 0.5)),
-                    highcut=float(c.get('cutoff_2_spinbox', 20.0)),
-                    order=int(c.get('filter_order_spinbox', 4)),
-                    detrend_type=c.get('detrend_type_combo', 'linear') if c.get('detrend_checkbox', True) else None
-                ))
-                for sid, seg_df in segments
-            ]
-            win_data, win_meta, _, _ = adaptive_sliding_windows(
-                filtered_segments, fs=fs,
-                window_sec=float(c.get('window_length_spinbox', 2.0)),
-                overlap_pct=float(c.get('window_overlap_spinbox', 50.0)),
-                label_mode=c.get('window_label_mode_combo', 'Majority'),
-                fog_thresh_pct=float(c.get('window_fog_threshold_spinbox', 50.0)),
-            )
-            engine = ProcessingEngine(config)
-            table = extract_features_for_profile(win_data, win_meta, fs, 'FOG_STAR', engine)
-            table['Config_ID'] = config['config_id']
-            feat_cols = [col for col in table.columns if col not in (
-                'Subject_ID', 'Recording_ID', 'Segment_ID', 'Window_ID',
-                'Start_Time', 'End_Time', 'Samples', 'FOG_Ratio',
-                'Binary_Label', 'Label', 'taskID', 'activity', 'fog_severity', 'Config_ID'
-            )]
-            report = dict(
-                Recording_ID='FOG_STAR_ALL', Subject_ID='S01-S22', Status='ok',
-                Raw_Samples=sum(len(s) for _, s in segments),
-                Windows=len(table),
-                FOG_Windows=int((table['Label'] == 1).sum()),
-                Non_FOG_Windows=int((table['Label'] == 0).sum()),
-            )
-            return table, feat_cols, report
-    config=canonical_config(config);rid=recording_id(path);local=copy.deepcopy(config);local['recording_id']=rid
-    raw=gui_labels(gui_read_raw(path));regions=config['excluded_regions'].get(rid,[]);excluded=exclusion_mask(raw,regions)
-    runs=gui_select(raw,local);processed,fs=gui_process(runs,local)
+    config = canonical_config(config)
+    rid = recording_id(path)
+    local = copy.deepcopy(config)
+    local['recording_id'] = rid
+    raw = gui_labels(gui_read_raw(path))
+    regions = config['excluded_regions'].get(rid, [])
+    excluded = exclusion_mask(raw, regions)
+    if raw.attrs.get('source_fs') and float(raw.attrs['source_fs']) != float(local.get('source_fs', 64.0)):
+        local['source_fs'] = float(raw.attrs['source_fs'])
+    runs = gui_select(raw, local)
+    processed, fs = gui_process(runs, local)
     # Build identical windows for every selected position, then combine channel features.
     items=None;meta=None
     for sensor in config['sensors']:
