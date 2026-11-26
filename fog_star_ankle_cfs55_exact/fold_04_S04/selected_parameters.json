@@ -1,0 +1,24 @@
+{
+  "candidate_id": 2,
+  "C": 0.1,
+  "gamma": 0.01,
+  "decision_threshold": -0.00011104929839017563,
+  "median_filter_window": 5,
+  "selection_metric": "gm",
+  "inner_fold_mean_sensitivity": 0.8415387956307159,
+  "inner_fold_mean_specificity": 0.8070981856038492,
+  "inner_gm_fold_mean": 0.8241386018557796,
+  "inner_gm_pooled": 0.8213459785845934,
+  "target_met": true,
+  "threshold_role": "target_met",
+  "selection_rule": "target met + max gm",
+  "cv_folds": 3,
+  "n_candidates": 12,
+  "targets": {
+    "min_sensitivity": 0.8,
+    "min_specificity": 0.8
+  },
+  "threshold_method": "exact",
+  "inner_metrics_are_for_selection_only": true,
+  "score_scale_note": "Each fold fits its own SVM; refitting may change score scale."
+}

@@ -798,7 +798,8 @@ def gui_read_raw(path):
         if not frame['Label'].isin([0, 1]).all():
             raise ValueError('FoG-STAR fog phải là 0 hoặc 1.')
 
-    frame.attrs['source_fs'] = measured_fs
+    frame.attrs['source_fs'] = float(source_fs)
+    frame.attrs['measured_fs'] = float(measured_fs)
     frame.attrs['profile'] = profile
     return frame
 
@@ -1037,9 +1038,13 @@ def _canonicalize_dict(config):
             if not isinstance(c[key],bool):raise ValueError(key+' cần true/false.')
         
         source_fs = float(result.get('source_fs', 64.0))
-        if source_fs not in (60.0, 64.0):
+        if np.isclose(source_fs, 60.0, rtol=0.05):
+            source_fs = 60.0
+        elif np.isclose(source_fs, 64.0, rtol=0.05):
+            source_fs = 64.0
+        else:
             raise ValueError('source_fs phải là 64 Hz (DAPHNET) hoặc 60 Hz (FoG-STAR).')
-        fs = float(c['target_fs_spinbox']) if c['resample_checkbox'] else source_fs
+        result['source_fs'] = source_fs
         
         if c['detrend_type_combo'] not in ['Linear','Constant']:raise ValueError('Detrend type không hợp lệ.')
         if not 0<c['window_fog_threshold_spinbox']<=100:raise ValueError('FOG threshold phải >0 và <=100%.')
