@@ -1,0 +1,945 @@
+﻿Feature_Name,Feature_Group,Sensor_Group,Axis,Source_Branch,Unit_Note
+AnkleL_Acc_Forward_Mean,Axis basic feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_RMS,Axis basic feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Std,Axis basic feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Variance,Axis basic feature,AnkleL_Acc,Forward,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleL_Acc_Forward_Min,Axis basic feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Max,Axis basic feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_SMA,Axis basic feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Dominant_Frequency,Axis basic feature,AnkleL_Acc,Forward,X_fog,Hz
+AnkleL_Acc_Forward_Total_Power,Axis basic feature,AnkleL_Acc,Forward,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleL_Acc_Forward_Loco_Power,Axis basic feature,AnkleL_Acc,Forward,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleL_Acc_Forward_Freeze_Power,Axis basic feature,AnkleL_Acc,Forward,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleL_Acc_Forward_Freeze_Index,Axis basic feature,AnkleL_Acc,Forward,X_fog,dimensionless
+AnkleL_Acc_Forward_Low_Freq_Ratio,Axis basic feature,AnkleL_Acc,Forward,X_fog,dimensionless
+AnkleL_Acc_Forward_PSE,Axis basic feature,AnkleL_Acc,Forward,X_fog,dimensionless
+AnkleL_Acc_Forward_Skewness,Axis statistical/spectral feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Spectral_Centroid,Axis statistical/spectral feature,AnkleL_Acc,Forward,X_fog,Hz
+AnkleL_Acc_Forward_Spectral_Spread,Axis statistical/spectral feature,AnkleL_Acc,Forward,X_fog,Hz
+AnkleL_Acc_Forward_Spectral_Flatness,Axis statistical/spectral feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Harmonic_Even_Odd_Ratio,Axis statistical/spectral feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D1_Energy,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D1_Relative_Energy,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D1_Std,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D1_Entropy,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D2_Energy,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D2_Relative_Energy,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D2_Std,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D2_Entropy,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D3_Energy,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D3_Relative_Energy,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D3_Std,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D3_Entropy,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D4_Energy,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D4_Relative_Energy,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D4_Std,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D4_Entropy,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Wavelet_D3_D4_Energy_Ratio,Axis DWT feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Jerk_RMS,Axis statistical/spectral feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Sample_Entropy,Axis statistical/spectral feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Approx_Entropy,Axis statistical/spectral feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Autocorr_Peak,Axis statistical/spectral feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Autocorr_Lag_s,Axis statistical/spectral feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Kurtosis_Excess,Axis statistical/spectral feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Crest_Factor_Centered,Axis statistical/spectral feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Mean_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Std_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Entropy_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Mean_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Std_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Entropy_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Freq_Std_Low,Axis low-frequency feature,AnkleL_Acc,Forward,X_activity,Hz
+AnkleL_Acc_Forward_Freq_Std_High,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,Hz
+AnkleL_Acc_Forward_AR_1,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_AR_2,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_AR_3,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_AR_4,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_AR_5,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_AR_6,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_AR_7,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_AR_8,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_AR_9,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_AR_10,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_AR_11,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_AR_12,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Integrals,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Peak_Amp_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Peak_Freq_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,Hz
+AnkleL_Acc_Forward_Peak_Amp_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,g
+AnkleL_Acc_Forward_Peak_Freq_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Forward,X_fog,Hz
+AnkleL_Acc_Vertical_Mean,Axis basic feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_RMS,Axis basic feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Std,Axis basic feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Variance,Axis basic feature,AnkleL_Acc,Vertical,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleL_Acc_Vertical_Min,Axis basic feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Max,Axis basic feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_SMA,Axis basic feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Dominant_Frequency,Axis basic feature,AnkleL_Acc,Vertical,X_fog,Hz
+AnkleL_Acc_Vertical_Total_Power,Axis basic feature,AnkleL_Acc,Vertical,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleL_Acc_Vertical_Loco_Power,Axis basic feature,AnkleL_Acc,Vertical,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleL_Acc_Vertical_Freeze_Power,Axis basic feature,AnkleL_Acc,Vertical,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleL_Acc_Vertical_Freeze_Index,Axis basic feature,AnkleL_Acc,Vertical,X_fog,dimensionless
+AnkleL_Acc_Vertical_Low_Freq_Ratio,Axis basic feature,AnkleL_Acc,Vertical,X_fog,dimensionless
+AnkleL_Acc_Vertical_PSE,Axis basic feature,AnkleL_Acc,Vertical,X_fog,dimensionless
+AnkleL_Acc_Vertical_Skewness,Axis statistical/spectral feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Spectral_Centroid,Axis statistical/spectral feature,AnkleL_Acc,Vertical,X_fog,Hz
+AnkleL_Acc_Vertical_Spectral_Spread,Axis statistical/spectral feature,AnkleL_Acc,Vertical,X_fog,Hz
+AnkleL_Acc_Vertical_Spectral_Flatness,Axis statistical/spectral feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Harmonic_Even_Odd_Ratio,Axis statistical/spectral feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D1_Energy,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D1_Relative_Energy,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D1_Std,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D1_Entropy,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D2_Energy,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D2_Relative_Energy,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D2_Std,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D2_Entropy,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D3_Energy,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D3_Relative_Energy,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D3_Std,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D3_Entropy,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D4_Energy,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D4_Relative_Energy,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D4_Std,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D4_Entropy,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Wavelet_D3_D4_Energy_Ratio,Axis DWT feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Jerk_RMS,Axis statistical/spectral feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Sample_Entropy,Axis statistical/spectral feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Approx_Entropy,Axis statistical/spectral feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Autocorr_Peak,Axis statistical/spectral feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Autocorr_Lag_s,Axis statistical/spectral feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Kurtosis_Excess,Axis statistical/spectral feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Crest_Factor_Centered,Axis statistical/spectral feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Mean_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Std_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Entropy_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Mean_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Std_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Entropy_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Freq_Std_Low,Axis low-frequency feature,AnkleL_Acc,Vertical,X_activity,Hz
+AnkleL_Acc_Vertical_Freq_Std_High,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,Hz
+AnkleL_Acc_Vertical_AR_1,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_AR_2,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_AR_3,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_AR_4,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_AR_5,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_AR_6,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_AR_7,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_AR_8,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_AR_9,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_AR_10,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_AR_11,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_AR_12,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Integrals,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Peak_Amp_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Peak_Freq_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,Hz
+AnkleL_Acc_Vertical_Peak_Amp_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,g
+AnkleL_Acc_Vertical_Peak_Freq_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Vertical,X_fog,Hz
+AnkleL_Acc_Lateral_Mean,Axis basic feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_RMS,Axis basic feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Std,Axis basic feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Variance,Axis basic feature,AnkleL_Acc,Lateral,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleL_Acc_Lateral_Min,Axis basic feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Max,Axis basic feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_SMA,Axis basic feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Dominant_Frequency,Axis basic feature,AnkleL_Acc,Lateral,X_fog,Hz
+AnkleL_Acc_Lateral_Total_Power,Axis basic feature,AnkleL_Acc,Lateral,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleL_Acc_Lateral_Loco_Power,Axis basic feature,AnkleL_Acc,Lateral,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleL_Acc_Lateral_Freeze_Power,Axis basic feature,AnkleL_Acc,Lateral,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleL_Acc_Lateral_Freeze_Index,Axis basic feature,AnkleL_Acc,Lateral,X_fog,dimensionless
+AnkleL_Acc_Lateral_Low_Freq_Ratio,Axis basic feature,AnkleL_Acc,Lateral,X_fog,dimensionless
+AnkleL_Acc_Lateral_PSE,Axis basic feature,AnkleL_Acc,Lateral,X_fog,dimensionless
+AnkleL_Acc_Lateral_Skewness,Axis statistical/spectral feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Spectral_Centroid,Axis statistical/spectral feature,AnkleL_Acc,Lateral,X_fog,Hz
+AnkleL_Acc_Lateral_Spectral_Spread,Axis statistical/spectral feature,AnkleL_Acc,Lateral,X_fog,Hz
+AnkleL_Acc_Lateral_Spectral_Flatness,Axis statistical/spectral feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Harmonic_Even_Odd_Ratio,Axis statistical/spectral feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D1_Energy,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D1_Relative_Energy,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D1_Std,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D1_Entropy,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D2_Energy,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D2_Relative_Energy,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D2_Std,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D2_Entropy,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D3_Energy,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D3_Relative_Energy,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D3_Std,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D3_Entropy,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D4_Energy,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D4_Relative_Energy,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D4_Std,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D4_Entropy,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Wavelet_D3_D4_Energy_Ratio,Axis DWT feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Jerk_RMS,Axis statistical/spectral feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Sample_Entropy,Axis statistical/spectral feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Approx_Entropy,Axis statistical/spectral feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Autocorr_Peak,Axis statistical/spectral feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Autocorr_Lag_s,Axis statistical/spectral feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Kurtosis_Excess,Axis statistical/spectral feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Crest_Factor_Centered,Axis statistical/spectral feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Mean_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Std_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Entropy_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Mean_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Std_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Entropy_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Freq_Std_Low,Axis low-frequency feature,AnkleL_Acc,Lateral,X_activity,Hz
+AnkleL_Acc_Lateral_Freq_Std_High,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,Hz
+AnkleL_Acc_Lateral_AR_1,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_AR_2,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_AR_3,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_AR_4,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_AR_5,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_AR_6,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_AR_7,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_AR_8,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_AR_9,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_AR_10,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_AR_11,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_AR_12,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Integrals,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Peak_Amp_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Peak_Freq_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,Hz
+AnkleL_Acc_Lateral_Peak_Amp_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,g
+AnkleL_Acc_Lateral_Peak_Freq_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Acc,Lateral,X_fog,Hz
+AnkleL_Gyro_Forward_Mean,Axis basic feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_RMS,Axis basic feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Std,Axis basic feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Variance,Axis basic feature,AnkleL_Gyro,Forward,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleL_Gyro_Forward_Min,Axis basic feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Max,Axis basic feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_SMA,Axis basic feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Dominant_Frequency,Axis basic feature,AnkleL_Gyro,Forward,X_fog,Hz
+AnkleL_Gyro_Forward_Total_Power,Axis basic feature,AnkleL_Gyro,Forward,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleL_Gyro_Forward_Loco_Power,Axis basic feature,AnkleL_Gyro,Forward,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleL_Gyro_Forward_Freeze_Power,Axis basic feature,AnkleL_Gyro,Forward,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleL_Gyro_Forward_Freeze_Index,Axis basic feature,AnkleL_Gyro,Forward,X_fog,dimensionless
+AnkleL_Gyro_Forward_Low_Freq_Ratio,Axis basic feature,AnkleL_Gyro,Forward,X_fog,dimensionless
+AnkleL_Gyro_Forward_PSE,Axis basic feature,AnkleL_Gyro,Forward,X_fog,dimensionless
+AnkleL_Gyro_Forward_Skewness,Axis statistical/spectral feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Spectral_Centroid,Axis statistical/spectral feature,AnkleL_Gyro,Forward,X_fog,Hz
+AnkleL_Gyro_Forward_Spectral_Spread,Axis statistical/spectral feature,AnkleL_Gyro,Forward,X_fog,Hz
+AnkleL_Gyro_Forward_Spectral_Flatness,Axis statistical/spectral feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Harmonic_Even_Odd_Ratio,Axis statistical/spectral feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D1_Energy,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D1_Relative_Energy,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D1_Std,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D1_Entropy,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D2_Energy,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D2_Relative_Energy,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D2_Std,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D2_Entropy,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D3_Energy,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D3_Relative_Energy,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D3_Std,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D3_Entropy,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D4_Energy,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D4_Relative_Energy,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D4_Std,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D4_Entropy,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Wavelet_D3_D4_Energy_Ratio,Axis DWT feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Jerk_RMS,Axis statistical/spectral feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Sample_Entropy,Axis statistical/spectral feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Approx_Entropy,Axis statistical/spectral feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Autocorr_Peak,Axis statistical/spectral feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Autocorr_Lag_s,Axis statistical/spectral feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Kurtosis_Excess,Axis statistical/spectral feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Crest_Factor_Centered,Axis statistical/spectral feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Mean_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Std_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Entropy_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Mean_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Std_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Entropy_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Freq_Std_Low,Axis low-frequency feature,AnkleL_Gyro,Forward,X_activity,Hz
+AnkleL_Gyro_Forward_Freq_Std_High,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,Hz
+AnkleL_Gyro_Forward_AR_1,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_AR_2,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_AR_3,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_AR_4,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_AR_5,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_AR_6,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_AR_7,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_AR_8,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_AR_9,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_AR_10,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_AR_11,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_AR_12,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Integrals,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Peak_Amp_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Peak_Freq_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,Hz
+AnkleL_Gyro_Forward_Peak_Amp_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,deg/s
+AnkleL_Gyro_Forward_Peak_Freq_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Forward,X_fog,Hz
+AnkleL_Gyro_Vertical_Mean,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_RMS,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Std,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Variance,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleL_Gyro_Vertical_Min,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Max,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_SMA,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Dominant_Frequency,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,Hz
+AnkleL_Gyro_Vertical_Total_Power,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleL_Gyro_Vertical_Loco_Power,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleL_Gyro_Vertical_Freeze_Power,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleL_Gyro_Vertical_Freeze_Index,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,dimensionless
+AnkleL_Gyro_Vertical_Low_Freq_Ratio,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,dimensionless
+AnkleL_Gyro_Vertical_PSE,Axis basic feature,AnkleL_Gyro,Vertical,X_fog,dimensionless
+AnkleL_Gyro_Vertical_Skewness,Axis statistical/spectral feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Spectral_Centroid,Axis statistical/spectral feature,AnkleL_Gyro,Vertical,X_fog,Hz
+AnkleL_Gyro_Vertical_Spectral_Spread,Axis statistical/spectral feature,AnkleL_Gyro,Vertical,X_fog,Hz
+AnkleL_Gyro_Vertical_Spectral_Flatness,Axis statistical/spectral feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Harmonic_Even_Odd_Ratio,Axis statistical/spectral feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D1_Energy,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D1_Relative_Energy,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D1_Std,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D1_Entropy,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D2_Energy,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D2_Relative_Energy,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D2_Std,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D2_Entropy,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D3_Energy,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D3_Relative_Energy,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D3_Std,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D3_Entropy,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D4_Energy,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D4_Relative_Energy,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D4_Std,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D4_Entropy,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Wavelet_D3_D4_Energy_Ratio,Axis DWT feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Jerk_RMS,Axis statistical/spectral feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Sample_Entropy,Axis statistical/spectral feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Approx_Entropy,Axis statistical/spectral feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Autocorr_Peak,Axis statistical/spectral feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Autocorr_Lag_s,Axis statistical/spectral feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Kurtosis_Excess,Axis statistical/spectral feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Crest_Factor_Centered,Axis statistical/spectral feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Mean_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Std_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Entropy_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Mean_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Std_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Entropy_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Freq_Std_Low,Axis low-frequency feature,AnkleL_Gyro,Vertical,X_activity,Hz
+AnkleL_Gyro_Vertical_Freq_Std_High,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,Hz
+AnkleL_Gyro_Vertical_AR_1,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_AR_2,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_AR_3,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_AR_4,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_AR_5,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_AR_6,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_AR_7,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_AR_8,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_AR_9,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_AR_10,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_AR_11,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_AR_12,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Integrals,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Peak_Amp_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Peak_Freq_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,Hz
+AnkleL_Gyro_Vertical_Peak_Amp_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,deg/s
+AnkleL_Gyro_Vertical_Peak_Freq_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Vertical,X_fog,Hz
+AnkleL_Gyro_Lateral_Mean,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_RMS,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Std,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Variance,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleL_Gyro_Lateral_Min,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Max,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_SMA,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Dominant_Frequency,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,Hz
+AnkleL_Gyro_Lateral_Total_Power,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleL_Gyro_Lateral_Loco_Power,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleL_Gyro_Lateral_Freeze_Power,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleL_Gyro_Lateral_Freeze_Index,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,dimensionless
+AnkleL_Gyro_Lateral_Low_Freq_Ratio,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,dimensionless
+AnkleL_Gyro_Lateral_PSE,Axis basic feature,AnkleL_Gyro,Lateral,X_fog,dimensionless
+AnkleL_Gyro_Lateral_Skewness,Axis statistical/spectral feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Spectral_Centroid,Axis statistical/spectral feature,AnkleL_Gyro,Lateral,X_fog,Hz
+AnkleL_Gyro_Lateral_Spectral_Spread,Axis statistical/spectral feature,AnkleL_Gyro,Lateral,X_fog,Hz
+AnkleL_Gyro_Lateral_Spectral_Flatness,Axis statistical/spectral feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Harmonic_Even_Odd_Ratio,Axis statistical/spectral feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D1_Energy,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D1_Relative_Energy,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D1_Std,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D1_Entropy,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D2_Energy,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D2_Relative_Energy,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D2_Std,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D2_Entropy,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D3_Energy,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D3_Relative_Energy,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D3_Std,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D3_Entropy,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D4_Energy,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D4_Relative_Energy,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D4_Std,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D4_Entropy,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Wavelet_D3_D4_Energy_Ratio,Axis DWT feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Jerk_RMS,Axis statistical/spectral feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Sample_Entropy,Axis statistical/spectral feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Approx_Entropy,Axis statistical/spectral feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Autocorr_Peak,Axis statistical/spectral feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Autocorr_Lag_s,Axis statistical/spectral feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Kurtosis_Excess,Axis statistical/spectral feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Crest_Factor_Centered,Axis statistical/spectral feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Mean_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Std_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Entropy_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Mean_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Std_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Entropy_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Freq_Std_Low,Axis low-frequency feature,AnkleL_Gyro,Lateral,X_activity,Hz
+AnkleL_Gyro_Lateral_Freq_Std_High,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,Hz
+AnkleL_Gyro_Lateral_AR_1,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_AR_2,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_AR_3,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_AR_4,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_AR_5,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_AR_6,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_AR_7,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_AR_8,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_AR_9,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_AR_10,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_AR_11,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_AR_12,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Integrals,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Peak_Amp_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Peak_Freq_Locomotor,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,Hz
+AnkleL_Gyro_Lateral_Peak_Amp_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,deg/s
+AnkleL_Gyro_Lateral_Peak_Freq_Freeze,Axis Rodriguez/Mazilu feature,AnkleL_Gyro,Lateral,X_fog,Hz
+AnkleR_Acc_Forward_Mean,Axis basic feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_RMS,Axis basic feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Std,Axis basic feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Variance,Axis basic feature,AnkleR_Acc,Forward,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleR_Acc_Forward_Min,Axis basic feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Max,Axis basic feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_SMA,Axis basic feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Dominant_Frequency,Axis basic feature,AnkleR_Acc,Forward,X_fog,Hz
+AnkleR_Acc_Forward_Total_Power,Axis basic feature,AnkleR_Acc,Forward,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleR_Acc_Forward_Loco_Power,Axis basic feature,AnkleR_Acc,Forward,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleR_Acc_Forward_Freeze_Power,Axis basic feature,AnkleR_Acc,Forward,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleR_Acc_Forward_Freeze_Index,Axis basic feature,AnkleR_Acc,Forward,X_fog,dimensionless
+AnkleR_Acc_Forward_Low_Freq_Ratio,Axis basic feature,AnkleR_Acc,Forward,X_fog,dimensionless
+AnkleR_Acc_Forward_PSE,Axis basic feature,AnkleR_Acc,Forward,X_fog,dimensionless
+AnkleR_Acc_Forward_Skewness,Axis statistical/spectral feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Spectral_Centroid,Axis statistical/spectral feature,AnkleR_Acc,Forward,X_fog,Hz
+AnkleR_Acc_Forward_Spectral_Spread,Axis statistical/spectral feature,AnkleR_Acc,Forward,X_fog,Hz
+AnkleR_Acc_Forward_Spectral_Flatness,Axis statistical/spectral feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Harmonic_Even_Odd_Ratio,Axis statistical/spectral feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D1_Energy,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D1_Relative_Energy,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D1_Std,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D1_Entropy,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D2_Energy,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D2_Relative_Energy,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D2_Std,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D2_Entropy,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D3_Energy,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D3_Relative_Energy,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D3_Std,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D3_Entropy,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D4_Energy,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D4_Relative_Energy,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D4_Std,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D4_Entropy,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Wavelet_D3_D4_Energy_Ratio,Axis DWT feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Jerk_RMS,Axis statistical/spectral feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Sample_Entropy,Axis statistical/spectral feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Approx_Entropy,Axis statistical/spectral feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Autocorr_Peak,Axis statistical/spectral feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Autocorr_Lag_s,Axis statistical/spectral feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Kurtosis_Excess,Axis statistical/spectral feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Crest_Factor_Centered,Axis statistical/spectral feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Mean_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Std_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Entropy_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Mean_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Std_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Entropy_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Freq_Std_Low,Axis low-frequency feature,AnkleR_Acc,Forward,X_activity,Hz
+AnkleR_Acc_Forward_Freq_Std_High,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,Hz
+AnkleR_Acc_Forward_AR_1,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_AR_2,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_AR_3,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_AR_4,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_AR_5,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_AR_6,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_AR_7,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_AR_8,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_AR_9,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_AR_10,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_AR_11,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_AR_12,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Integrals,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Peak_Amp_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Peak_Freq_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,Hz
+AnkleR_Acc_Forward_Peak_Amp_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,g
+AnkleR_Acc_Forward_Peak_Freq_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Forward,X_fog,Hz
+AnkleR_Acc_Vertical_Mean,Axis basic feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_RMS,Axis basic feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Std,Axis basic feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Variance,Axis basic feature,AnkleR_Acc,Vertical,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleR_Acc_Vertical_Min,Axis basic feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Max,Axis basic feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_SMA,Axis basic feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Dominant_Frequency,Axis basic feature,AnkleR_Acc,Vertical,X_fog,Hz
+AnkleR_Acc_Vertical_Total_Power,Axis basic feature,AnkleR_Acc,Vertical,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleR_Acc_Vertical_Loco_Power,Axis basic feature,AnkleR_Acc,Vertical,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleR_Acc_Vertical_Freeze_Power,Axis basic feature,AnkleR_Acc,Vertical,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleR_Acc_Vertical_Freeze_Index,Axis basic feature,AnkleR_Acc,Vertical,X_fog,dimensionless
+AnkleR_Acc_Vertical_Low_Freq_Ratio,Axis basic feature,AnkleR_Acc,Vertical,X_fog,dimensionless
+AnkleR_Acc_Vertical_PSE,Axis basic feature,AnkleR_Acc,Vertical,X_fog,dimensionless
+AnkleR_Acc_Vertical_Skewness,Axis statistical/spectral feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Spectral_Centroid,Axis statistical/spectral feature,AnkleR_Acc,Vertical,X_fog,Hz
+AnkleR_Acc_Vertical_Spectral_Spread,Axis statistical/spectral feature,AnkleR_Acc,Vertical,X_fog,Hz
+AnkleR_Acc_Vertical_Spectral_Flatness,Axis statistical/spectral feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Harmonic_Even_Odd_Ratio,Axis statistical/spectral feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D1_Energy,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D1_Relative_Energy,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D1_Std,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D1_Entropy,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D2_Energy,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D2_Relative_Energy,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D2_Std,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D2_Entropy,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D3_Energy,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D3_Relative_Energy,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D3_Std,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D3_Entropy,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D4_Energy,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D4_Relative_Energy,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D4_Std,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D4_Entropy,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Wavelet_D3_D4_Energy_Ratio,Axis DWT feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Jerk_RMS,Axis statistical/spectral feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Sample_Entropy,Axis statistical/spectral feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Approx_Entropy,Axis statistical/spectral feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Autocorr_Peak,Axis statistical/spectral feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Autocorr_Lag_s,Axis statistical/spectral feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Kurtosis_Excess,Axis statistical/spectral feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Crest_Factor_Centered,Axis statistical/spectral feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Mean_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Std_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Entropy_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Mean_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Std_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Entropy_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Freq_Std_Low,Axis low-frequency feature,AnkleR_Acc,Vertical,X_activity,Hz
+AnkleR_Acc_Vertical_Freq_Std_High,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,Hz
+AnkleR_Acc_Vertical_AR_1,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_AR_2,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_AR_3,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_AR_4,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_AR_5,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_AR_6,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_AR_7,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_AR_8,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_AR_9,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_AR_10,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_AR_11,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_AR_12,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Integrals,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Peak_Amp_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Peak_Freq_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,Hz
+AnkleR_Acc_Vertical_Peak_Amp_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,g
+AnkleR_Acc_Vertical_Peak_Freq_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Vertical,X_fog,Hz
+AnkleR_Acc_Lateral_Mean,Axis basic feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_RMS,Axis basic feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Std,Axis basic feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Variance,Axis basic feature,AnkleR_Acc,Lateral,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleR_Acc_Lateral_Min,Axis basic feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Max,Axis basic feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_SMA,Axis basic feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Dominant_Frequency,Axis basic feature,AnkleR_Acc,Lateral,X_fog,Hz
+AnkleR_Acc_Lateral_Total_Power,Axis basic feature,AnkleR_Acc,Lateral,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleR_Acc_Lateral_Loco_Power,Axis basic feature,AnkleR_Acc,Lateral,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleR_Acc_Lateral_Freeze_Power,Axis basic feature,AnkleR_Acc,Lateral,X_fog,g^2 (or PSD-integrated equivalent)
+AnkleR_Acc_Lateral_Freeze_Index,Axis basic feature,AnkleR_Acc,Lateral,X_fog,dimensionless
+AnkleR_Acc_Lateral_Low_Freq_Ratio,Axis basic feature,AnkleR_Acc,Lateral,X_fog,dimensionless
+AnkleR_Acc_Lateral_PSE,Axis basic feature,AnkleR_Acc,Lateral,X_fog,dimensionless
+AnkleR_Acc_Lateral_Skewness,Axis statistical/spectral feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Spectral_Centroid,Axis statistical/spectral feature,AnkleR_Acc,Lateral,X_fog,Hz
+AnkleR_Acc_Lateral_Spectral_Spread,Axis statistical/spectral feature,AnkleR_Acc,Lateral,X_fog,Hz
+AnkleR_Acc_Lateral_Spectral_Flatness,Axis statistical/spectral feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Harmonic_Even_Odd_Ratio,Axis statistical/spectral feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D1_Energy,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D1_Relative_Energy,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D1_Std,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D1_Entropy,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D2_Energy,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D2_Relative_Energy,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D2_Std,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D2_Entropy,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D3_Energy,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D3_Relative_Energy,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D3_Std,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D3_Entropy,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D4_Energy,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D4_Relative_Energy,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D4_Std,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D4_Entropy,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Wavelet_D3_D4_Energy_Ratio,Axis DWT feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Jerk_RMS,Axis statistical/spectral feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Sample_Entropy,Axis statistical/spectral feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Approx_Entropy,Axis statistical/spectral feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Autocorr_Peak,Axis statistical/spectral feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Autocorr_Lag_s,Axis statistical/spectral feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Kurtosis_Excess,Axis statistical/spectral feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Crest_Factor_Centered,Axis statistical/spectral feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Mean_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Std_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Entropy_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Mean_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Std_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Entropy_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Freq_Std_Low,Axis low-frequency feature,AnkleR_Acc,Lateral,X_activity,Hz
+AnkleR_Acc_Lateral_Freq_Std_High,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,Hz
+AnkleR_Acc_Lateral_AR_1,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_AR_2,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_AR_3,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_AR_4,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_AR_5,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_AR_6,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_AR_7,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_AR_8,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_AR_9,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_AR_10,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_AR_11,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_AR_12,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Integrals,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Peak_Amp_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Peak_Freq_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,Hz
+AnkleR_Acc_Lateral_Peak_Amp_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,g
+AnkleR_Acc_Lateral_Peak_Freq_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Acc,Lateral,X_fog,Hz
+AnkleR_Gyro_Forward_Mean,Axis basic feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_RMS,Axis basic feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Std,Axis basic feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Variance,Axis basic feature,AnkleR_Gyro,Forward,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleR_Gyro_Forward_Min,Axis basic feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Max,Axis basic feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_SMA,Axis basic feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Dominant_Frequency,Axis basic feature,AnkleR_Gyro,Forward,X_fog,Hz
+AnkleR_Gyro_Forward_Total_Power,Axis basic feature,AnkleR_Gyro,Forward,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleR_Gyro_Forward_Loco_Power,Axis basic feature,AnkleR_Gyro,Forward,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleR_Gyro_Forward_Freeze_Power,Axis basic feature,AnkleR_Gyro,Forward,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleR_Gyro_Forward_Freeze_Index,Axis basic feature,AnkleR_Gyro,Forward,X_fog,dimensionless
+AnkleR_Gyro_Forward_Low_Freq_Ratio,Axis basic feature,AnkleR_Gyro,Forward,X_fog,dimensionless
+AnkleR_Gyro_Forward_PSE,Axis basic feature,AnkleR_Gyro,Forward,X_fog,dimensionless
+AnkleR_Gyro_Forward_Skewness,Axis statistical/spectral feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Spectral_Centroid,Axis statistical/spectral feature,AnkleR_Gyro,Forward,X_fog,Hz
+AnkleR_Gyro_Forward_Spectral_Spread,Axis statistical/spectral feature,AnkleR_Gyro,Forward,X_fog,Hz
+AnkleR_Gyro_Forward_Spectral_Flatness,Axis statistical/spectral feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Harmonic_Even_Odd_Ratio,Axis statistical/spectral feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D1_Energy,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D1_Relative_Energy,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D1_Std,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D1_Entropy,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D2_Energy,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D2_Relative_Energy,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D2_Std,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D2_Entropy,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D3_Energy,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D3_Relative_Energy,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D3_Std,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D3_Entropy,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D4_Energy,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D4_Relative_Energy,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D4_Std,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D4_Entropy,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Wavelet_D3_D4_Energy_Ratio,Axis DWT feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Jerk_RMS,Axis statistical/spectral feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Sample_Entropy,Axis statistical/spectral feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Approx_Entropy,Axis statistical/spectral feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Autocorr_Peak,Axis statistical/spectral feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Autocorr_Lag_s,Axis statistical/spectral feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Kurtosis_Excess,Axis statistical/spectral feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Crest_Factor_Centered,Axis statistical/spectral feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Mean_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Std_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Entropy_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Mean_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Std_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Entropy_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Freq_Std_Low,Axis low-frequency feature,AnkleR_Gyro,Forward,X_activity,Hz
+AnkleR_Gyro_Forward_Freq_Std_High,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,Hz
+AnkleR_Gyro_Forward_AR_1,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_AR_2,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_AR_3,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_AR_4,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_AR_5,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_AR_6,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_AR_7,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_AR_8,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_AR_9,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_AR_10,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_AR_11,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_AR_12,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Integrals,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Peak_Amp_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Peak_Freq_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,Hz
+AnkleR_Gyro_Forward_Peak_Amp_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,deg/s
+AnkleR_Gyro_Forward_Peak_Freq_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Forward,X_fog,Hz
+AnkleR_Gyro_Vertical_Mean,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_RMS,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Std,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Variance,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleR_Gyro_Vertical_Min,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Max,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_SMA,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Dominant_Frequency,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,Hz
+AnkleR_Gyro_Vertical_Total_Power,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleR_Gyro_Vertical_Loco_Power,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleR_Gyro_Vertical_Freeze_Power,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleR_Gyro_Vertical_Freeze_Index,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,dimensionless
+AnkleR_Gyro_Vertical_Low_Freq_Ratio,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,dimensionless
+AnkleR_Gyro_Vertical_PSE,Axis basic feature,AnkleR_Gyro,Vertical,X_fog,dimensionless
+AnkleR_Gyro_Vertical_Skewness,Axis statistical/spectral feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Spectral_Centroid,Axis statistical/spectral feature,AnkleR_Gyro,Vertical,X_fog,Hz
+AnkleR_Gyro_Vertical_Spectral_Spread,Axis statistical/spectral feature,AnkleR_Gyro,Vertical,X_fog,Hz
+AnkleR_Gyro_Vertical_Spectral_Flatness,Axis statistical/spectral feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Harmonic_Even_Odd_Ratio,Axis statistical/spectral feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D1_Energy,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D1_Relative_Energy,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D1_Std,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D1_Entropy,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D2_Energy,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D2_Relative_Energy,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D2_Std,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D2_Entropy,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D3_Energy,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D3_Relative_Energy,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D3_Std,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D3_Entropy,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D4_Energy,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D4_Relative_Energy,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D4_Std,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D4_Entropy,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Wavelet_D3_D4_Energy_Ratio,Axis DWT feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Jerk_RMS,Axis statistical/spectral feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Sample_Entropy,Axis statistical/spectral feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Approx_Entropy,Axis statistical/spectral feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Autocorr_Peak,Axis statistical/spectral feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Autocorr_Lag_s,Axis statistical/spectral feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Kurtosis_Excess,Axis statistical/spectral feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Crest_Factor_Centered,Axis statistical/spectral feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Mean_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Std_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Entropy_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Mean_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Std_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Entropy_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Freq_Std_Low,Axis low-frequency feature,AnkleR_Gyro,Vertical,X_activity,Hz
+AnkleR_Gyro_Vertical_Freq_Std_High,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,Hz
+AnkleR_Gyro_Vertical_AR_1,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_AR_2,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_AR_3,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_AR_4,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_AR_5,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_AR_6,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_AR_7,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_AR_8,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_AR_9,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_AR_10,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_AR_11,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_AR_12,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Integrals,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Peak_Amp_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Peak_Freq_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,Hz
+AnkleR_Gyro_Vertical_Peak_Amp_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,deg/s
+AnkleR_Gyro_Vertical_Peak_Freq_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Vertical,X_fog,Hz
+AnkleR_Gyro_Lateral_Mean,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_RMS,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Std,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Variance,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleR_Gyro_Lateral_Min,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Max,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_SMA,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Dominant_Frequency,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,Hz
+AnkleR_Gyro_Lateral_Total_Power,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleR_Gyro_Lateral_Loco_Power,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleR_Gyro_Lateral_Freeze_Power,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,deg/s^2 (or PSD-integrated equivalent)
+AnkleR_Gyro_Lateral_Freeze_Index,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,dimensionless
+AnkleR_Gyro_Lateral_Low_Freq_Ratio,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,dimensionless
+AnkleR_Gyro_Lateral_PSE,Axis basic feature,AnkleR_Gyro,Lateral,X_fog,dimensionless
+AnkleR_Gyro_Lateral_Skewness,Axis statistical/spectral feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Spectral_Centroid,Axis statistical/spectral feature,AnkleR_Gyro,Lateral,X_fog,Hz
+AnkleR_Gyro_Lateral_Spectral_Spread,Axis statistical/spectral feature,AnkleR_Gyro,Lateral,X_fog,Hz
+AnkleR_Gyro_Lateral_Spectral_Flatness,Axis statistical/spectral feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Harmonic_Even_Odd_Ratio,Axis statistical/spectral feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D1_Energy,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D1_Relative_Energy,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D1_Std,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D1_Entropy,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D2_Energy,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D2_Relative_Energy,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D2_Std,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D2_Entropy,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D3_Energy,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D3_Relative_Energy,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D3_Std,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D3_Entropy,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D4_Energy,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D4_Relative_Energy,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D4_Std,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D4_Entropy,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Wavelet_D3_D4_Energy_Ratio,Axis DWT feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Jerk_RMS,Axis statistical/spectral feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Sample_Entropy,Axis statistical/spectral feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Approx_Entropy,Axis statistical/spectral feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Autocorr_Peak,Axis statistical/spectral feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Autocorr_Lag_s,Axis statistical/spectral feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Kurtosis_Excess,Axis statistical/spectral feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Crest_Factor_Centered,Axis statistical/spectral feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Mean_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Std_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Entropy_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Mean_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Std_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Entropy_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Freq_Std_Low,Axis low-frequency feature,AnkleR_Gyro,Lateral,X_activity,Hz
+AnkleR_Gyro_Lateral_Freq_Std_High,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,Hz
+AnkleR_Gyro_Lateral_AR_1,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_AR_2,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_AR_3,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_AR_4,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_AR_5,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_AR_6,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_AR_7,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_AR_8,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_AR_9,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_AR_10,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_AR_11,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_AR_12,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Integrals,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Peak_Amp_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Peak_Freq_Locomotor,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,Hz
+AnkleR_Gyro_Lateral_Peak_Amp_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,deg/s
+AnkleR_Gyro_Lateral_Peak_Freq_Freeze,Axis Rodriguez/Mazilu feature,AnkleR_Gyro,Lateral,X_fog,Hz
+AnkleL_Acc_Magnitude_Mean,Magnitude feature,AnkleL_Acc,,X_fog,g
+AnkleL_Acc_Magnitude_RMS,Magnitude feature,AnkleL_Acc,,X_fog,g
+AnkleL_Acc_Magnitude_Freeze_Index,Magnitude feature,AnkleL_Acc,,X_fog,g
+AnkleL_Acc_Magnitude_Jerk_RMS,Magnitude feature,AnkleL_Acc,,X_fog,g
+AnkleL_Acc_Magnitude_Loco_Power,Magnitude feature,AnkleL_Acc,,X_fog,g
+AnkleL_Acc_Magnitude_Freeze_Power,Magnitude feature,AnkleL_Acc,,X_fog,g
+AnkleL_Acc_Magnitude_Log_Freeze_Index,Magnitude feature,AnkleL_Acc,,X_fog,g
+AnkleL_Gyro_Magnitude_Mean,Magnitude feature,AnkleL_Gyro,,X_fog,deg/s
+AnkleL_Gyro_Magnitude_RMS,Magnitude feature,AnkleL_Gyro,,X_fog,deg/s
+AnkleL_Gyro_Magnitude_Freeze_Index,Magnitude feature,AnkleL_Gyro,,X_fog,deg/s
+AnkleL_Gyro_Magnitude_Jerk_RMS,Magnitude feature,AnkleL_Gyro,,X_fog,deg/s
+AnkleL_Gyro_Magnitude_Loco_Power,Magnitude feature,AnkleL_Gyro,,X_fog,deg/s
+AnkleL_Gyro_Magnitude_Freeze_Power,Magnitude feature,AnkleL_Gyro,,X_fog,deg/s
+AnkleL_Gyro_Magnitude_Log_Freeze_Index,Magnitude feature,AnkleL_Gyro,,X_fog,deg/s
+AnkleR_Acc_Magnitude_Mean,Magnitude feature,AnkleR_Acc,,X_fog,g
+AnkleR_Acc_Magnitude_RMS,Magnitude feature,AnkleR_Acc,,X_fog,g
+AnkleR_Acc_Magnitude_Freeze_Index,Magnitude feature,AnkleR_Acc,,X_fog,g
+AnkleR_Acc_Magnitude_Jerk_RMS,Magnitude feature,AnkleR_Acc,,X_fog,g
+AnkleR_Acc_Magnitude_Loco_Power,Magnitude feature,AnkleR_Acc,,X_fog,g
+AnkleR_Acc_Magnitude_Freeze_Power,Magnitude feature,AnkleR_Acc,,X_fog,g
+AnkleR_Acc_Magnitude_Log_Freeze_Index,Magnitude feature,AnkleR_Acc,,X_fog,g
+AnkleR_Gyro_Magnitude_Mean,Magnitude feature,AnkleR_Gyro,,X_fog,deg/s
+AnkleR_Gyro_Magnitude_RMS,Magnitude feature,AnkleR_Gyro,,X_fog,deg/s
+AnkleR_Gyro_Magnitude_Freeze_Index,Magnitude feature,AnkleR_Gyro,,X_fog,deg/s
+AnkleR_Gyro_Magnitude_Jerk_RMS,Magnitude feature,AnkleR_Gyro,,X_fog,deg/s
+AnkleR_Gyro_Magnitude_Loco_Power,Magnitude feature,AnkleR_Gyro,,X_fog,deg/s
+AnkleR_Gyro_Magnitude_Freeze_Power,Magnitude feature,AnkleR_Gyro,,X_fog,deg/s
+AnkleR_Gyro_Magnitude_Log_Freeze_Index,Magnitude feature,AnkleR_Gyro,,X_fog,deg/s
+AnkleL_Acc_Forward_Delta_RMS,Temporal feature,AnkleL_Acc,,X_fog + previous windows in same Segment,g
+AnkleL_Acc_Forward_Delta_Freeze_Index,Temporal feature,AnkleL_Acc,,X_fog + previous windows in same Segment,g
+AnkleL_Acc_Forward_RMS_Trend_g_s,Temporal feature,AnkleL_Acc,,X_fog + previous windows in same Segment,g/s
+AnkleL_Acc_Vertical_Delta_RMS,Temporal feature,AnkleL_Acc,,X_fog + previous windows in same Segment,g
+AnkleL_Acc_Vertical_Delta_Freeze_Index,Temporal feature,AnkleL_Acc,,X_fog + previous windows in same Segment,g
+AnkleL_Acc_Vertical_RMS_Trend_g_s,Temporal feature,AnkleL_Acc,,X_fog + previous windows in same Segment,g/s
+AnkleL_Acc_Lateral_Delta_RMS,Temporal feature,AnkleL_Acc,,X_fog + previous windows in same Segment,g
+AnkleL_Acc_Lateral_Delta_Freeze_Index,Temporal feature,AnkleL_Acc,,X_fog + previous windows in same Segment,g
+AnkleL_Acc_Lateral_RMS_Trend_g_s,Temporal feature,AnkleL_Acc,,X_fog + previous windows in same Segment,g/s
+AnkleL_Gyro_Forward_Delta_RMS,Temporal feature,AnkleL_Gyro,,X_fog + previous windows in same Segment,deg/s
+AnkleL_Gyro_Forward_Delta_Freeze_Index,Temporal feature,AnkleL_Gyro,,X_fog + previous windows in same Segment,deg/s
+AnkleL_Gyro_Forward_RMS_Trend_deg_s2,Temporal feature,AnkleL_Gyro,,X_fog + previous windows in same Segment,(deg/s)/s = deg/s^2
+AnkleL_Gyro_Vertical_Delta_RMS,Temporal feature,AnkleL_Gyro,,X_fog + previous windows in same Segment,deg/s
+AnkleL_Gyro_Vertical_Delta_Freeze_Index,Temporal feature,AnkleL_Gyro,,X_fog + previous windows in same Segment,deg/s
+AnkleL_Gyro_Vertical_RMS_Trend_deg_s2,Temporal feature,AnkleL_Gyro,,X_fog + previous windows in same Segment,(deg/s)/s = deg/s^2
+AnkleL_Gyro_Lateral_Delta_RMS,Temporal feature,AnkleL_Gyro,,X_fog + previous windows in same Segment,deg/s
+AnkleL_Gyro_Lateral_Delta_Freeze_Index,Temporal feature,AnkleL_Gyro,,X_fog + previous windows in same Segment,deg/s
+AnkleL_Gyro_Lateral_RMS_Trend_deg_s2,Temporal feature,AnkleL_Gyro,,X_fog + previous windows in same Segment,(deg/s)/s = deg/s^2
+AnkleR_Acc_Forward_Delta_RMS,Temporal feature,AnkleR_Acc,,X_fog + previous windows in same Segment,g
+AnkleR_Acc_Forward_Delta_Freeze_Index,Temporal feature,AnkleR_Acc,,X_fog + previous windows in same Segment,g
+AnkleR_Acc_Forward_RMS_Trend_g_s,Temporal feature,AnkleR_Acc,,X_fog + previous windows in same Segment,g/s
+AnkleR_Acc_Vertical_Delta_RMS,Temporal feature,AnkleR_Acc,,X_fog + previous windows in same Segment,g
+AnkleR_Acc_Vertical_Delta_Freeze_Index,Temporal feature,AnkleR_Acc,,X_fog + previous windows in same Segment,g
+AnkleR_Acc_Vertical_RMS_Trend_g_s,Temporal feature,AnkleR_Acc,,X_fog + previous windows in same Segment,g/s
+AnkleR_Acc_Lateral_Delta_RMS,Temporal feature,AnkleR_Acc,,X_fog + previous windows in same Segment,g
+AnkleR_Acc_Lateral_Delta_Freeze_Index,Temporal feature,AnkleR_Acc,,X_fog + previous windows in same Segment,g
+AnkleR_Acc_Lateral_RMS_Trend_g_s,Temporal feature,AnkleR_Acc,,X_fog + previous windows in same Segment,g/s
+AnkleR_Gyro_Forward_Delta_RMS,Temporal feature,AnkleR_Gyro,,X_fog + previous windows in same Segment,deg/s
+AnkleR_Gyro_Forward_Delta_Freeze_Index,Temporal feature,AnkleR_Gyro,,X_fog + previous windows in same Segment,deg/s
+AnkleR_Gyro_Forward_RMS_Trend_deg_s2,Temporal feature,AnkleR_Gyro,,X_fog + previous windows in same Segment,(deg/s)/s = deg/s^2
+AnkleR_Gyro_Vertical_Delta_RMS,Temporal feature,AnkleR_Gyro,,X_fog + previous windows in same Segment,deg/s
+AnkleR_Gyro_Vertical_Delta_Freeze_Index,Temporal feature,AnkleR_Gyro,,X_fog + previous windows in same Segment,deg/s
+AnkleR_Gyro_Vertical_RMS_Trend_deg_s2,Temporal feature,AnkleR_Gyro,,X_fog + previous windows in same Segment,(deg/s)/s = deg/s^2
+AnkleR_Gyro_Lateral_Delta_RMS,Temporal feature,AnkleR_Gyro,,X_fog + previous windows in same Segment,deg/s
+AnkleR_Gyro_Lateral_Delta_Freeze_Index,Temporal feature,AnkleR_Gyro,,X_fog + previous windows in same Segment,deg/s
+AnkleR_Gyro_Lateral_RMS_Trend_deg_s2,Temporal feature,AnkleR_Gyro,,X_fog + previous windows in same Segment,(deg/s)/s = deg/s^2
+AnkleL_Acc_Corr_Forward_Vertical,Within-sensor axis correlation,AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Acc_Corr_Forward_Lateral,Within-sensor axis correlation,AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Acc_Corr_Vertical_Lateral,Within-sensor axis correlation,AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Gyro_Corr_Forward_Vertical,Within-sensor axis correlation,AnkleL_Gyro,,X_fog,dimensionless
+AnkleL_Gyro_Corr_Forward_Lateral,Within-sensor axis correlation,AnkleL_Gyro,,X_fog,dimensionless
+AnkleL_Gyro_Corr_Vertical_Lateral,Within-sensor axis correlation,AnkleL_Gyro,,X_fog,dimensionless
+AnkleR_Acc_Corr_Forward_Vertical,Within-sensor axis correlation,AnkleR_Acc,,X_fog,dimensionless
+AnkleR_Acc_Corr_Forward_Lateral,Within-sensor axis correlation,AnkleR_Acc,,X_fog,dimensionless
+AnkleR_Acc_Corr_Vertical_Lateral,Within-sensor axis correlation,AnkleR_Acc,,X_fog,dimensionless
+AnkleR_Gyro_Corr_Forward_Vertical,Within-sensor axis correlation,AnkleR_Gyro,,X_fog,dimensionless
+AnkleR_Gyro_Corr_Forward_Lateral,Within-sensor axis correlation,AnkleR_Gyro,,X_fog,dimensionless
+AnkleR_Gyro_Corr_Vertical_Lateral,Within-sensor axis correlation,AnkleR_Gyro,,X_fog,dimensionless
+AnkleL_Acc_AnkleL_Gyro_Mag_XCorr,Between-sensor magnitude cross-correlation,AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Acc_AnkleL_Gyro_Mag_XCorr_Lag_s,Between-sensor magnitude cross-correlation,AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Acc_AnkleR_Acc_Mag_XCorr,Between-sensor magnitude cross-correlation,AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Acc_AnkleR_Acc_Mag_XCorr_Lag_s,Between-sensor magnitude cross-correlation,AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Acc_AnkleR_Gyro_Mag_XCorr,Between-sensor magnitude cross-correlation,AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Acc_AnkleR_Gyro_Mag_XCorr_Lag_s,Between-sensor magnitude cross-correlation,AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Gyro_AnkleR_Acc_Mag_XCorr,Between-sensor magnitude cross-correlation,AnkleL_Gyro,,X_fog,dimensionless
+AnkleL_Gyro_AnkleR_Acc_Mag_XCorr_Lag_s,Between-sensor magnitude cross-correlation,AnkleL_Gyro,,X_fog,dimensionless
+AnkleL_Gyro_AnkleR_Gyro_Mag_XCorr,Between-sensor magnitude cross-correlation,AnkleL_Gyro,,X_fog,dimensionless
+AnkleL_Gyro_AnkleR_Gyro_Mag_XCorr_Lag_s,Between-sensor magnitude cross-correlation,AnkleL_Gyro,,X_fog,dimensionless
+AnkleR_Acc_AnkleR_Gyro_Mag_XCorr,Between-sensor magnitude cross-correlation,AnkleR_Acc,,X_fog,dimensionless
+AnkleR_Acc_AnkleR_Gyro_Mag_XCorr_Lag_s,Between-sensor magnitude cross-correlation,AnkleR_Acc,,X_fog,dimensionless
+AnkleL_Acc_Forward_CWT_FOG_Index_Signed,CWT feature (Forward axis),AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Acc_Forward_CWT_FOG_Index_Abs,CWT feature (Forward axis),AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Gyro_Forward_CWT_FOG_Index_Signed,CWT feature (Forward axis),AnkleL_Gyro,,X_fog,dimensionless
+AnkleL_Gyro_Forward_CWT_FOG_Index_Abs,CWT feature (Forward axis),AnkleL_Gyro,,X_fog,dimensionless
+AnkleR_Acc_Forward_CWT_FOG_Index_Signed,CWT feature (Forward axis),AnkleR_Acc,,X_fog,dimensionless
+AnkleR_Acc_Forward_CWT_FOG_Index_Abs,CWT feature (Forward axis),AnkleR_Acc,,X_fog,dimensionless
+AnkleR_Gyro_Forward_CWT_FOG_Index_Signed,CWT feature (Forward axis),AnkleR_Gyro,,X_fog,dimensionless
+AnkleR_Gyro_Forward_CWT_FOG_Index_Abs,CWT feature (Forward axis),AnkleR_Gyro,,X_fog,dimensionless
+AnkleL_Acc_Spectral_CoM,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Acc,,X_fog,g
+AnkleL_Acc_Increments_AP,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Acc,,X_fog,g
+AnkleL_Acc_Diff_Inc_XY,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Acc,,X_fog,g
+AnkleL_Acc_Diff_Inc_XZ,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Acc,,X_fog,g
+AnkleL_Acc_Diff_Inc_YZ,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Acc,,X_fog,g
+AnkleL_Acc_PCA_1,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Acc_PCA_2,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Acc_PCA_3,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Acc,,X_fog,dimensionless
+AnkleL_Gyro_Spectral_CoM,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Gyro,,X_fog,deg/s
+AnkleL_Gyro_Increments_AP,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Gyro,,X_fog,deg/s
+AnkleL_Gyro_Diff_Inc_XY,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Gyro,,X_fog,deg/s
+AnkleL_Gyro_Diff_Inc_XZ,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Gyro,,X_fog,deg/s
+AnkleL_Gyro_Diff_Inc_YZ,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Gyro,,X_fog,deg/s
+AnkleL_Gyro_PCA_1,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Gyro,,X_fog,dimensionless
+AnkleL_Gyro_PCA_2,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Gyro,,X_fog,dimensionless
+AnkleL_Gyro_PCA_3,Rodriguez/Ahlrichs multi-axis feature,AnkleL_Gyro,,X_fog,dimensionless
+AnkleR_Acc_Spectral_CoM,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Acc,,X_fog,g
+AnkleR_Acc_Increments_AP,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Acc,,X_fog,g
+AnkleR_Acc_Diff_Inc_XY,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Acc,,X_fog,g
+AnkleR_Acc_Diff_Inc_XZ,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Acc,,X_fog,g
+AnkleR_Acc_Diff_Inc_YZ,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Acc,,X_fog,g
+AnkleR_Acc_PCA_1,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Acc,,X_fog,dimensionless
+AnkleR_Acc_PCA_2,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Acc,,X_fog,dimensionless
+AnkleR_Acc_PCA_3,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Acc,,X_fog,dimensionless
+AnkleR_Gyro_Spectral_CoM,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Gyro,,X_fog,deg/s
+AnkleR_Gyro_Increments_AP,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Gyro,,X_fog,deg/s
+AnkleR_Gyro_Diff_Inc_XY,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Gyro,,X_fog,deg/s
+AnkleR_Gyro_Diff_Inc_XZ,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Gyro,,X_fog,deg/s
+AnkleR_Gyro_Diff_Inc_YZ,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Gyro,,X_fog,deg/s
+AnkleR_Gyro_PCA_1,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Gyro,,X_fog,dimensionless
+AnkleR_Gyro_PCA_2,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Gyro,,X_fog,dimensionless
+AnkleR_Gyro_PCA_3,Rodriguez/Ahlrichs multi-axis feature,AnkleR_Gyro,,X_fog,dimensionless

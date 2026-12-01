@@ -59,9 +59,57 @@ def export_dataset(table,names,config,destination,format='both',report=None):
     values=table[names].to_numpy(float)
     if np.isinf(values).any(): raise ValueError('Feature chứa Inf.')
     if np.nanmax(np.abs(values),initial=0)>np.finfo(np.float32).max: raise ValueError('Feature vượt giới hạn float32.')
-    if not table.Label.isin([0,1]).all():raise ValueError('ML label phải là 0/1.')
+    if not table.Label.isin([0,1]).all():
+        raise ValueError('ML label phải là 0/1.')
+    
+    if 'Severity_Label' in table.columns:
+        severity = table['Severity_Label'].to_numpy(
+            dtype=np.int8
+        )
+    else:
+        severity = np.full(
+            len(table), -1, dtype=np.int8
+        )
     if not (table.Config_ID==config['config_id']).all():raise ValueError('Config_ID của bảng không khớp cấu hình xuất.')
-    payload=dict(X=table[names].to_numpy(np.float32),y=table.Label.to_numpy(np.int8),feature_names=np.asarray(names,dtype=str),subject_id=table.Subject_ID.to_numpy(str),recording_id=table.Recording_ID.to_numpy(str),segment_id=table.Segment_ID.to_numpy(np.int32),window_id=table.Window_ID.to_numpy(np.int32),window_start=table.Start_Time.to_numpy(float),window_end=table.End_Time.to_numpy(float),fog_ratio=table.FOG_Ratio.to_numpy(np.float32),config_id=table.Config_ID.to_numpy(str),config_json=np.asarray(json.dumps(configuration,ensure_ascii=False)))
+    
+    payload = dict(
+        X=table[names].to_numpy(np.float32),
+        y=table.Label.to_numpy(np.int8),
+        feature_names=np.asarray(names, dtype=str),
+        subject_id=table.Subject_ID.to_numpy(str),
+        recording_id=table.Recording_ID.to_numpy(str),
+        segment_id=table.Segment_ID.to_numpy(np.int32),
+        window_id=table.Window_ID.to_numpy(np.int32),
+        window_start=table.Start_Time.to_numpy(float),
+        window_end=table.End_Time.to_numpy(float),
+        fog_ratio=table.FOG_Ratio.to_numpy(np.float32),
+        config_id=table.Config_ID.to_numpy(str),
+        config_json=np.asarray(
+            json.dumps(configuration, ensure_ascii=False)
+        ),
+        severity_label=severity,
+    )
+
+    # Metadata subtype bổ sung, nếu bảng có.
+    if 'Severity_Purity' in table.columns:
+        payload['severity_purity'] = table[
+            'Severity_Purity'
+        ].to_numpy(np.float32)
+
+    if 'Pure_Subtype' in table.columns:
+        payload['pure_subtype'] = table[
+            'Pure_Subtype'
+        ].to_numpy(np.int8)
+
+    for source_col, target_key in (
+        ('taskID', 'task_id'),
+        ('activity', 'activity'),
+        ('sessionID', 'session_id'),
+    ):
+        if source_col in table.columns:
+            payload[target_key] = table[source_col].to_numpy()
+
+    
     staged=[]
     with tempfile.TemporaryDirectory(dir=root.parent) as temp:
         temp=Path(temp)

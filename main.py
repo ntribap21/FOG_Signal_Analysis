@@ -304,8 +304,9 @@ class SignalViewer(QWidget):
                 continue
             t = df.Time_ms.to_numpy(float) / 1000
             time_parts.extend([t, np.array([np.nan])])
+            scale = 1.0 if sensor.endswith(('_Acc', '_Gyro')) else (1.0 / 1000.0)
             for axis in GUI_AXES:
-                signal_parts[axis].extend([df[f'{sensor}_{axis}_mg'].to_numpy(float) / 1000, np.array([np.nan])])
+                signal_parts[axis].extend([df[f'{sensor}_{axis}_mg'].to_numpy(float) * scale, np.array([np.nan])])
             y = df.Binary_Label.to_numpy(float) if binary else df.Original_Label.to_numpy(float)
             sx, sy = self.stair_data(t, y)
             lx.extend([sx, np.array([np.nan])])
@@ -649,30 +650,54 @@ class FOGSignalAnalyzer(QMainWindow):
             return
         self.active_profile = profile_name
         prof = DATASET_PROFILES[profile_name]
+
         self.btn_profile_daphnet.setChecked(profile_name == 'DAPHNET')
         self.btn_profile_fogstar.setChecked(profile_name == 'FOG_STAR')
+
+        active_sensors = FOG_STAR_SENSORS if profile_name == 'FOG_STAR' else DAPHNET_SENSORS
+
+        # 1. Cập nhật các ComboBox của Single Analysis
+        for combo in (
+            self.raw_viewer.sensor,
+            self.selected_viewer.sensor,
+            self.windowing_sensor_combo,
+            self.analysis_sensor_combo,
+            self.frequency_sensor_combo,
+        ):
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItems(active_sensors)
+            combo.setCurrentIndex(0)
+            combo.blockSignals(False)
+        self.current_sensor = active_sensors[0]
+
+        # 2. Cập nhật thông số Lọc & Cửa sổ
         self.sampling_rate = prof['fs']
         self.windowing_sampling_rate = prof['fs']
-        self.resample_checkbox.setChecked(False) # Giữ nguyên Fs gốc của Profile (64 hoặc 60 Hz)
+        self.resample_checkbox.setChecked(False)
         self.target_fs_spinbox.setValue(prof['fs'])
         self.filter_checkbox.setChecked(True)
         self.filter_type_combo.setCurrentText('Band-pass')
-        self.cutoff_1_spinbox.setValue(prof['cutoff_1']) # 0.5 Hz
-        self.cutoff_2_spinbox.setValue(prof['cutoff_2']) # 20.0 Hz
+        self.cutoff_1_spinbox.setValue(prof['cutoff_1'])
+        self.cutoff_2_spinbox.setValue(prof['cutoff_2'])
         self.filter_order_spinbox.setValue(4)
         self.detrend_checkbox.setChecked(True)
         self.detrend_type_combo.setCurrentText('Linear')
-        self.window_length_spinbox.setValue(prof['window_sec'])     # 2.0s -> tự tính 128 mẫu (64Hz) hoặc 120 mẫu (60Hz)
-        self.window_overlap_spinbox.setValue(prof['overlap_pct'])   # 50%
+        self.window_length_spinbox.setValue(prof['window_sec'])
+        self.window_overlap_spinbox.setValue(prof['overlap_pct'])
         self.update_window_parameter_calculation()
+
+        # 3. Đồng bộ sang Batch và tự động tích đủ 8 cảm biến FoG-STAR (hoặc 3 cảm biến Daphnet)
         self._copy_analysis_to_batch()
+        for sensor, check in self.batch_sensor_checks.items():
+            check.blockSignals(True)
+            check.setChecked(sensor in active_sensors)
+            check.blockSignals(False)
+        self.batch_controls['resample_checkbox'].setChecked(False)
         self.batch_controls['target_fs_spinbox'].setValue(prof['fs'])
-        expected_samples = int(prof['fs'] * prof['window_sec'])
-        self.statusBar().showMessage(
-            f"Đã kích hoạt Profile {profile_name}: Fs = {prof['fs']:g} Hz | "
-            f"Cửa sổ = {expected_samples} mẫu ({prof['window_sec']}s) | "
-            f"{prof['channels']} kênh | {prof['subjects']} ca | Band-pass 0.5–20 Hz"
-        )
+        self._update_feature_availability('analysis')
+        self._update_feature_availability('batch')
+        self._batch_changed()
 
     def create_dataset_page(self):
         page = QWidget()
@@ -1632,7 +1657,21 @@ class FOGSignalAnalyzer(QMainWindow):
     def analyze_selected_window(self):
         try:
             wid, item, meta = self._analysis_selected_window(self.analysis_window_combo)
-            sensor = self.analysis_sensor_combo.currentText()
+            sensor = self.analysis_sensor_combo.currentText()           
+            if sensor.endswith('_Gyro'):
+                self.analysis_time_plot.setLabel(
+                    'left', 'Angular velocity', units='deg/s'
+                )
+                self.analysis_psd_plot.setLabel(
+                    'left', 'PSD', units='(deg/s)^2/Hz'
+                )
+            else:
+                self.analysis_time_plot.setLabel(
+                    'left', 'Acceleration', units='g'
+                )
+                self.analysis_psd_plot.setLabel(
+                    'left', 'PSD', units='g²/Hz'
+                )
             axis = self.analysis_axis_combo.currentText()
             t, processed, column = self._get_processed_signal_for(item, sensor, axis)
             fs = float(self.windowing_sampling_rate)
@@ -1703,10 +1742,34 @@ class FOGSignalAnalyzer(QMainWindow):
         self.entire_dataset_checkbox.setChecked(True)
         self.toggle_time_range()
 
+    
     def open_dataset(self):
-        path, _ = QFileDialog.getOpenFileName(self, 'Open DAPHNET raw', '', 'Raw dataset (*.txt *.csv)')
-        if path:
-            self._start_job(lambda progress: gui_read_raw(path), lambda frame: self._install_raw(frame, path))
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            'Open Daphnet / FoG-STAR raw',
+            '',
+            'Raw dataset (*.txt *.csv)'
+        )
+        if not path:
+            return
+
+        def load_task(progress):
+            progress(0, 1, 'Reading raw dataset...')
+            frame = gui_read_raw(path)
+            progress(1, 1, 'Loaded')
+            return frame
+
+        def on_loaded(frame):
+            profile = frame.attrs.get('profile', 'DAPHNET')
+            self._install_raw(frame, path)
+
+            if hasattr(self, 'analysis_status'):
+                self.analysis_status.setText(
+                    f'{profile} loaded | Fs={frame.attrs.get("source_fs", 0):.2f} Hz'
+                )
+
+        self._start_job(load_task, on_loaded)
+
 
     def calculate_duration(self):
         if self.df is None:
@@ -1886,9 +1949,9 @@ class FOGSignalAnalyzer(QMainWindow):
         plot.enableAutoRange(x=False, y=False)
 
     def _reset_plot_x(self, plot, x):
-        if x is None or len(x) < 2:
-            return
-        plot.setXRange(float(x[0]), float(x[-1]), padding=0)
+            if x is None or len(x) < 2:
+                return
+            plot.setXRange(float(x[0]), float(x[-1]), padding=0)
 
     def create_dataset_page_redesigned(self):
         page = QWidget()
@@ -2241,7 +2304,8 @@ class FOGSignalAnalyzer(QMainWindow):
         raw_t = self.get_dataframe_time_array(self.df_raw, self.sampling_rate)
         if raw_t is None or len(raw_t) < 2:
             return None
-        raw_x = self.df_raw[column].to_numpy(dtype=float) / 1000.0
+        scale = 1.0 if any(column.startswith(s) for s in FOG_STAR_SENSORS) else (1.0 / 1000.0)
+        raw_x = self.df_raw[column].to_numpy(dtype=float) * scale
         return np.interp(time_array, raw_t, raw_x)
 
     def _compute_features(self, x, fs):
@@ -3565,8 +3629,14 @@ class FOGSignalAnalyzer(QMainWindow):
             else:
                 w.setValue(old.value())
             w.blockSignals(False)
+        if getattr(self, 'active_profile', 'DAPHNET') == 'FOG_STAR':
+            target_sensors = set(FOG_STAR_SENSORS)
+        else:
+            target_sensors = {self.windowing_sensor_combo.currentText()}
         for sensor, w in self.batch_sensor_checks.items():
-            w.setChecked(sensor == self.windowing_sensor_combo.currentText())
+            w.blockSignals(True)
+            w.setChecked(sensor in target_sensors)
+            w.blockSignals(False)
         for axis, key in zip(GUI_AXES, ['windowing_axis_x_checkbox', 'windowing_axis_y_checkbox', 'windowing_axis_z_checkbox']):
             self.batch_axis_checks[axis].setChecked(getattr(self, key).isChecked())
         self.batch_scope.setCurrentIndex(self.selection_mode.currentIndex())

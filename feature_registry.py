@@ -120,14 +120,15 @@ GROUPS = {
 }
 
 AXES = ('Forward', 'Vertical', 'Lateral')
-DAPHNET_SENSORS = ('Ankle', 'Thigh', 'Trunk')
+DAPHNET_SENSORS = ('Ankle', 'Thigh', 'Trunk') 
 FOG_STAR_SENSORS = (
     'AnkleL_Acc', 'AnkleL_Gyro',
-    'AnkleR_Acc', 'AnkleR_Gyro',
+    'AnkleR_Acc', 'AnkleR_Gyro', 
     'Back_Acc',   'Back_Gyro',
     'Wrist_Acc',  'Wrist_Gyro',
 )
-SENSORS = DAPHNET_SENSORS + FOG_STAR_SENSORS
+SENSORS = DAPHNET_SENSORS
+ALL_SENSORS = DAPHNET_SENSORS + FOG_STAR_SENSORS
 PER_AXIS = {
     'jerk': ['Jerk_RMS'],
     'sampen': ['Sample_Entropy'],
@@ -355,36 +356,49 @@ def serialize_options(config_or_options):
 def axis_names(config):
     return list(options(config)['axis_features'])
 
+
 def _resolve_anatomical_sensors(sensors_list):
+    """
+    Ánh xạ sensor theo giải phẫu.
+
+    Daphnet:
+      Ankle -> Thigh -> Trunk
+
+    FoG-STAR:
+      AnkleL_Acc hoặc AnkleR_Acc -> ankle
+      Back_Acc -> trunk
+      Không có thigh sensor thực sự.
+      Wrist_Acc không được xem là thigh.
+    """
     s_set = set(sensors_list)
-    ankle = 'Ankle' if 'Ankle' in s_set else ('AnkleL_Acc' if 'AnkleL_Acc' in s_set else ('AnkleR_Acc' if 'AnkleR_Acc' in s_set else None))
-    thigh = 'Thigh' if 'Thigh' in s_set else ('AnkleR_Acc' if 'AnkleR_Acc' in s_set else ('Wrist_Acc' if 'Wrist_Acc' in s_set else None))
-    trunk = 'Trunk' if 'Trunk' in s_set else ('Back_Acc' if 'Back_Acc' in s_set else None)
+
+    if 'Ankle' in s_set:
+        ankle = 'Ankle'
+    elif 'AnkleL_Acc' in s_set:
+        ankle = 'AnkleL_Acc'
+    elif 'AnkleR_Acc' in s_set:
+        ankle = 'AnkleR_Acc'
+    else:
+        ankle = None
+
+    if 'Thigh' in s_set:
+        thigh = 'Thigh'
+    else:
+        thigh = None
+
+    if 'Trunk' in s_set:
+        trunk = 'Trunk'
+    elif 'Back_Acc' in s_set:
+        trunk = 'Back_Acc'
+    else:
+        trunk = None
+
     return ankle, thigh, trunk
+
 
 def pairs(config):
     ss = config['sensors']
     return [(a, b) for i, a in enumerate(ss) for b in ss[i + 1:]]
-
-
-def _resolve_anatomical_sensors(sensors_list):
-    """Tự động ánh xạ cảm biến Cổ chân / Đùi / Thân cho cả Daphnet và FoG-STAR."""
-    s_set = set(sensors_list)
-    ankle = 'Ankle' if 'Ankle' in s_set else (
-        'AnkleL_Acc' if 'AnkleL_Acc' in s_set else (
-            'AnkleR_Acc' if 'AnkleR_Acc' in s_set else None
-        )
-    )
-    thigh = 'Thigh' if 'Thigh' in s_set else (
-        'AnkleR_Acc' if 'AnkleR_Acc' in s_set else (
-            'Wrist_Acc' if 'Wrist_Acc' in s_set else None
-        )
-    )
-    trunk = 'Trunk' if 'Trunk' in s_set else (
-        'Back_Acc' if 'Back_Acc' in s_set else None
-    )
-    return ankle, thigh, trunk
-
 
 def window_names(config):
     o = options(config)
@@ -438,8 +452,18 @@ def window_names(config):
         out.extend(selected['apa'])
 
     if selected['sensor_fusion']:
-        if not (ankle_s and thigh_s and trunk_s) or set(config['axes']) != set(AXES):
-            raise ValueError('Sensor Fusion cần đủ 3 vị trí cảm biến và đủ 3 trục.')
+        if not (ankle_s and thigh_s and trunk_s):
+            raise ValueError(
+                'Tri-sensor Fusion cần đủ Ankle + Thigh + Trunk. '
+                'FoG-STAR không có cảm biến Thigh nên không dùng '
+                'các feature Ankle_Thigh / Thigh_Trunk / Leg_Trunk.'
+            )
+
+        if set(config['axes']) != set(AXES):
+            raise ValueError(
+                'Tri-sensor Fusion cần đủ Forward, Vertical, Lateral.'
+            )
+
         out.extend(selected['sensor_fusion'])
 
     if selected['cwt']:
@@ -907,6 +931,7 @@ def window_extra(signals, fs, config, channel_values):
             out['Trunk_Pitch_Proxy_Slope_deg_s'] = float(slope)
     # Tri-sensor energy fusion
     fusion_selected = selected['sensor_fusion']
+
     if fusion_selected:
         eps = o['ater_epsilon_g2']
 
@@ -916,6 +941,7 @@ def window_extra(signals, fs, config, channel_values):
 
         for feature in fusion_selected:
             pair_name, band = feature.rsplit('_LogER_', 1)
+
             if pair_name == 'Ankle_Thigh':
                 numerator = sensor_energy(ankle_s, band)
                 denominator = sensor_energy(thigh_s, band)
@@ -929,7 +955,7 @@ def window_extra(signals, fs, config, channel_values):
                 raise ValueError(f'Sensor Fusion feature không hợp lệ: {feature}')
 
             out[feature] = float(np.log((numerator + eps) / (denominator + eps)))
-
+    return out 
 
 def wavelet_module():
     try:

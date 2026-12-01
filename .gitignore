@@ -1,16 +1,62 @@
-# Bỏ qua môi trường ảo Python và rác hệ thống
+# Python environments and caches
 .venv/
 venv/
+env/
 __pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
-# Bỏ qua toàn bộ dữ liệu thô và mô hình nặng
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+
+# Raw / prepared datasets and generated experiment directories
+data/
+datasets/
 raw_data/
-prepared_data/
-svm_output/
-data_analysis_output/
+reports/
+outputs/
+runs/
+artifacts/
+checkpoints/
+models/
+
+# Large generated ML artifacts
 *.npz
-*.csv
-*.txt
-*.joblib*
+*.npy
+*.pt
+*.pth
+*.onnx
+*.joblib
+*.pkl
 *.zip
-*.npz
+
+# Generated audit outputs (keep source schema CSV/JSON files)
+*_audit_report.md
+*_audit_summary.json
+*_recording_audit.csv
+*_channel_audit.csv
+*_subject_audit.csv
+*_errors.csv
+*PROJECT_MEMORY.md
+
+# Generated window-level outputs
+*_manifest.csv
+*_sample_annotations.csv
+*_ground_truth_events.csv
+*_summary.json
+features_*_feature_schema.csv
+
+# Logs
+*.log
