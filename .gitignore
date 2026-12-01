@@ -40,6 +40,7 @@ models/
 *.onnx
 *.joblib
 *.pkl
+*.zip
 
 # Generated audit outputs (keep source schema CSV/JSON files)
 *_audit_report.md
@@ -48,6 +49,7 @@ models/
 *_channel_audit.csv
 *_subject_audit.csv
 *_errors.csv
+*PROJECT_MEMORY.md
 
 # Generated window-level outputs
 *_manifest.csv
