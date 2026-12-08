@@ -31,7 +31,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-TEMPORAL_QA_VERSION = "sensor-temporal-qa-0.1.1"
+TEMPORAL_QA_VERSION = "sensor-temporal-qa-0.1.2"
 FS_HZ = 60.0
 EPS = 1e-9
 
@@ -533,7 +533,19 @@ def main(argv: list[str] | None = None) -> int:
             # into a valid sensor window merely because no lock event matched.
             revised_valid = False
             revised_qclass = "A3_UNCERTAIN"
+        elif (
+            original_quality == "A2_SENSOR_FAILURE"
+            and win_status == "INSUFFICIENT_OVERLAP"
+        ):
+            # The raw audit raised a sensor-failure concern, but Temporal QA
+            # cannot confirm or clear it because the simultaneous evidence is
+            # below the minimum duration. Preserve the exclusion as A3 rather
+            # than treating insufficient evidence as proof of normal sensing.
+            revised_valid = False
+            revised_qclass = "A3_UNCERTAIN"
         elif original_quality == "A2_SENSOR_FAILURE":
+            # No qualifying failure evidence and no insufficient-overlap
+            # evidence: retain the prior downgrade-to-valid policy.
             revised_valid = True
             revised_qclass = (
                 "A1_PHYSIOLOGICAL_STILLNESS"
@@ -580,11 +592,19 @@ def main(argv: list[str] | None = None) -> int:
     # Derive every column used by the subject summary before groupby.
     df_qa["orig_a2"] = df_qa["original_quality_class"].eq("A2_SENSOR_FAILURE")
     df_qa["rev_a2"] = df_qa["revised_quality_class"].eq("A2_SENSOR_FAILURE")
+    df_qa["rev_a3"] = df_qa["revised_quality_class"].eq("A3_UNCERTAIN")
     df_qa["rev_a2_fog"] = df_qa["rev_a2"] & (df_qa["y_fog"] == 1)
     df_qa["rev_a2_nonfog"] = df_qa["rev_a2"] & (df_qa["y_fog"] == 0)
+    df_qa["rev_a3_fog"] = df_qa["rev_a3"] & (df_qa["y_fog"] == 1)
+    df_qa["rev_a3_nonfog"] = df_qa["rev_a3"] & (df_qa["y_fog"] == 0)
     df_qa["rev_ankleL_invalid"] = ~df_qa["revised_ankleL_valid"]
     df_qa["rev_ankleR_invalid"] = ~df_qa["revised_ankleR_valid"]
     df_qa["downgraded_a2_to_valid"] = df_qa["orig_a2"] & df_qa["revised_sensor_valid_mask"]
+    df_qa["reclassified_a2_to_a3"] = (
+        df_qa["orig_a2"]
+        & df_qa["rev_a3"]
+        & df_qa["temporal_qa_status"].eq("INSUFFICIENT_OVERLAP")
+    )
     df_qa["newly_flagged_as_a2"] = (~df_qa["orig_a2"]) & df_qa["rev_a2"]
     df_qa["mask_changed"] = (
         df_qa["original_sensor_valid_mask"] != df_qa["revised_sensor_valid_mask"]
@@ -600,10 +620,14 @@ def main(argv: list[str] | None = None) -> int:
         orig_a2_windows=("orig_a2", "sum"),
         revised_valid_windows=("revised_sensor_valid_mask", "sum"),
         confirmed_a2_windows=("rev_a2", "sum"),
+        uncertain_a3_windows=("rev_a3", "sum"),
         downgraded_from_a2=("downgraded_a2_to_valid", "sum"),
+        reclassified_a2_to_a3=("reclassified_a2_to_a3", "sum"),
         newly_flagged_a2=("newly_flagged_as_a2", "sum"),
         confirmed_a2_fog_windows=("rev_a2_fog", "sum"),
         confirmed_a2_nonfog_windows=("rev_a2_nonfog", "sum"),
+        uncertain_a3_fog_windows=("rev_a3_fog", "sum"),
+        uncertain_a3_nonfog_windows=("rev_a3_nonfog", "sum"),
         confirmed_ankleL_invalid=("rev_ankleL_invalid", "sum"),
         confirmed_ankleR_invalid=("rev_ankleR_invalid", "sum"),
     )
@@ -636,7 +660,9 @@ def main(argv: list[str] | None = None) -> int:
         "n_windows_total": int(len(df_qa)),
         "before_temporal_qa_a2_windows": int(df_qa["orig_a2"].sum()),
         "after_temporal_qa_confirmed_a2_windows": int(df_qa["rev_a2"].sum()),
+        "after_temporal_qa_a3_uncertain_windows": int(df_qa["rev_a3"].sum()),
         "reclassified_a2_to_valid_windows": int(df_qa["downgraded_a2_to_valid"].sum()),
+        "reclassified_a2_to_a3_uncertain_windows": int(df_qa["reclassified_a2_to_a3"].sum()),
         "newly_flagged_a2_windows": int(df_qa["newly_flagged_as_a2"].sum()),
         "mask_changed_windows": int(df_qa["mask_changed"].sum()),
         "quality_class_changed_windows": int(df_qa["quality_class_changed"].sum()),
@@ -648,7 +674,9 @@ def main(argv: list[str] | None = None) -> int:
         "confirmed_a2_fog_windows": int(df_qa["rev_a2_fog"].sum()),
         "confirmed_a2_nonfog_windows": int(df_qa["rev_a2_nonfog"].sum()),
         "affected_subjects_summary": df_subj[
-            (df_subj["orig_a2_windows"] > 0) | (df_subj["confirmed_a2_windows"] > 0)
+            (df_subj["orig_a2_windows"] > 0)
+            | (df_subj["confirmed_a2_windows"] > 0)
+            | (df_subj["uncertain_a3_windows"] > 0)
         ].to_dict(orient="records"),
         "outputs": {
             "windows_csv": str(out_win_csv.resolve()),

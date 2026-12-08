@@ -1,0 +1,2045 @@
+#!/usr/bin/env python3
+"""Nested subject-wise LOSO trainer for the FoG-STAR Hybrid CNN + CFS + SVM-RBF.
+
+Input: immutable frozen dataset produced by freeze_sensor_quality_dataset.py.
+
+Protocol implemented in v0.1.0:
+- Outer evaluation: leave one subject out (LOSO).
+- Inner tuning: StratifiedGroupKFold by subject.
+- Activity branch: 1D-CNN trained only on sensor-valid windows with primary
+  Activity supervision. Soft seven-class targets and activity_loss_weight are
+  used; output is seven predicted class probabilities.
+- Stacking: subject-wise cross-fitted Activity probabilities for every outer-
+  training window. Inner validation probabilities come from a CNN trained on
+  the complete inner-training subjects. Outer-test probabilities come from a
+  CNN trained on all outer-training subjects.
+- FOG branch: fold-local median imputation, StandardScaler and CFS selection.
+- Fusion: [CFS(handcrafted features), alpha * P(Activity)].
+- Classifier: weighted SVM-RBF. Threshold is fixed at 0.0; no global threshold
+  is tuned from incomparable raw SVM decision scores across folds.
+- A2/A3 are retained in predictions/availability reports but never used to fit
+  CNN, imputer, scaler, CFS or SVM.
+
+This is an offline research trainer. The zero-phase signal preparation used by
+fogstar_hybrid.py is not causal and this script does not claim real-time
+performance. See TRAIN_FOG_HYBRID_v0_1_0.md for protocol, assumptions and limits.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import itertools
+import json
+import math
+import os
+import random
+import sys
+import time
+import warnings
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Iterable, Sequence
+
+import joblib
+import numpy as np
+import pandas as pd
+import sklearn
+import torch
+from scipy.optimize import linear_sum_assignment
+from sklearn.impute import SimpleImputer
+from sklearn.metrics import (
+    accuracy_score,
+    average_precision_score,
+    balanced_accuracy_score,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
+from sklearn.model_selection import StratifiedGroupKFold
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
+from torch import nn
+from torch.utils.data import DataLoader, TensorDataset
+
+TRAINER_VERSION = "fogstar-hybrid-trainer-0.1.0"
+SUPPORTED_DATASET_VERSION = "fogstar-sensor-quality-dataset-v1.0.2"
+CANONICAL_FROZEN_SHA256 = "0635ac587226ec90f73aa9c996796231d8b6fd299e40a0ac686dd24c4f415020"
+ACTIVITY_NAMES = [
+    "Walking", "Sit", "Stand", "Sit-to-Stand", "Stand-to-Sit", "Turn Right", "Turn Left"
+]
+ACTIVITY_GROUPS = {
+    "Walking": (1,),
+    "Static": (2, 3),
+    "Transitions": (4, 5),
+    "Turning": (6, 7),
+}
+
+
+@dataclass(frozen=True)
+class CNNConfig:
+    epochs: int = 25
+    batch_size: int = 128
+    learning_rate: float = 1e-3
+    weight_decay: float = 1e-4
+    dropout: float = 0.25
+    seed: int = 42
+    device: str = "auto"
+
+
+@dataclass(frozen=True)
+class TrainerConfig:
+    inner_folds: int = 3
+    oof_cnn_folds: int = 3
+    seed: int = 42
+    c_grid: tuple[float, ...] = (0.1, 1.0, 10.0)
+    gamma_grid: tuple[str | float, ...] = ("scale", "auto")
+    class_weight_grid: tuple[str, ...] = ("balanced",)
+    alpha_grid: tuple[float, ...] = (0.0, 0.5, 1.0)
+    k_grid: tuple[int, ...] = (35, 45, 55)
+    custom_fog_weight_ratio: float = 1.0
+    svm_cache_size_mb: float = 1024.0
+    step_fallback_sec: float = 1.0
+    event_iou_thresholds: tuple[float, ...] = (0.1, 0.25, 0.5)
+
+
+class ActivityCNN(nn.Module):
+    """Compact 1D-CNN for seven-way soft Activity targets."""
+
+    def __init__(self, in_channels: int = 12, n_classes: int = 7, dropout: float = 0.25):
+        super().__init__()
+        self.features = nn.Sequential(
+            nn.Conv1d(in_channels, 32, kernel_size=7, padding=3, bias=False),
+            nn.GroupNorm(8, 32),
+            nn.GELU(),
+            nn.MaxPool1d(2),
+            nn.Conv1d(32, 64, kernel_size=5, padding=2, bias=False),
+            nn.GroupNorm(8, 64),
+            nn.GELU(),
+            nn.MaxPool1d(2),
+            nn.Conv1d(64, 96, kernel_size=3, padding=1, bias=False),
+            nn.GroupNorm(8, 96),
+            nn.GELU(),
+            nn.AdaptiveAvgPool1d(1),
+        )
+        self.head = nn.Sequential(
+            nn.Flatten(),
+            nn.Dropout(dropout),
+            nn.Linear(96, 64),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(64, n_classes),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.head(self.features(x))
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _scalar_string(value: np.ndarray | Any) -> str:
+    arr = np.asarray(value)
+    if arr.size == 0:
+        return ""
+    return str(arr.reshape(-1)[0])
+
+
+def load_frozen_dataset(
+    path: str | Path, *, expected_dataset_version: str = SUPPORTED_DATASET_VERSION,
+    expected_sha256: str | None = None, require_canonical_shape: bool = False,
+) -> dict[str, Any]:
+    """Load and fail-closed validate the frozen NPZ. No arrays are modified."""
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Frozen dataset not found: {path}")
+    with np.load(path, allow_pickle=False) as z:
+        required = [
+            "X_activity", "X_features", "feature_names", "y", "activity_target",
+            "activity_supervision_mask", "activity_loss_weight", "sensor_valid_mask",
+            "sensor_quality_class", "subject_id", "recording_id", "segment_id",
+            "window_start_s", "window_end_s_exclusive", "window_available_time_s",
+            "window_index", "channel_names", "frozen_manifest_json", "sample_subject_id", "sample_recording_id",
+            "sample_segment_id", "sample_time_s", "sample_fog_label", "sample_activity_label", "sample_fog_severity",
+        ]
+        missing = [key for key in required if key not in z.files]
+        if missing:
+            raise ValueError(f"Frozen NPZ thiếu các mảng bắt buộc: {missing}")
+        data = {key: np.asarray(z[key]) for key in z.files}
+
+    manifest_text = _scalar_string(data["frozen_manifest_json"])
+    try:
+        frozen_manifest = json.loads(manifest_text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("frozen_manifest_json không phải JSON hợp lệ.") from exc
+
+    dataset_version = _scalar_string(data.get("dataset_version", np.asarray("")))
+    manifest_version = str(frozen_manifest.get("dataset_version", ""))
+    if manifest_version and manifest_version != dataset_version:
+        raise ValueError("dataset_version trong NPZ không khớp frozen_manifest_json.")
+    alignment = frozen_manifest.get("alignment_verification", {})
+    if alignment.get("status") != "PASS":
+        raise ValueError("Frozen manifest không có alignment_verification.status == PASS.")
+    integrity = frozen_manifest.get("dimensions_and_integrity", {})
+    episode_audit = frozen_manifest.get("ground_truth_episode_audit")
+    if not isinstance(episode_audit, dict):
+        raise ValueError(
+            "Frozen v1.0.2 manifest thiếu ground_truth_episode_audit; "
+            "không thể bật đánh giá Event-level an toàn. Hãy freeze lại với --ground-truth-events-csv."
+        )
+    if integrity.get("imputer_scaler_cfs_fitted") is not False:
+        raise ValueError("Frozen manifest phải xác nhận imputer_scaler_cfs_fitted=false.")
+    if expected_dataset_version and dataset_version != expected_dataset_version:
+        raise ValueError(
+            f"Dataset version không khớp: cần {expected_dataset_version!r}, nhận {dataset_version!r}."
+        )
+
+    X_activity = np.asarray(data["X_activity"], dtype=np.float32)
+    X_features = np.asarray(data["X_features"], dtype=np.float32)
+    y = np.asarray(data["y"], dtype=np.int8).reshape(-1)
+    activity_target = np.asarray(data["activity_target"], dtype=np.float32)
+    sensor_valid = np.asarray(data["sensor_valid_mask"], dtype=bool).reshape(-1)
+    activity_supervision = np.asarray(data["activity_supervision_mask"], dtype=bool).reshape(-1)
+    activity_weight = np.asarray(data["activity_loss_weight"], dtype=np.float32).reshape(-1)
+    subjects = np.asarray(data["subject_id"], dtype=str).reshape(-1)
+    n = len(y)
+
+    if require_canonical_shape:
+        expected_subjects = {f"S{i:02d}" for i in range(1, 23)}
+        actual_subjects = set(subjects.tolist())
+        if (
+            n != 5326
+            or X_features.shape != (5326, 944)
+            or X_activity.shape != (5326, 120, 12)
+            or activity_target.shape != (5326, 7)
+        ):
+            raise ValueError(
+                "Canonical v1.0.2 phải có X_activity (5326,120,12), "
+                "X_features (5326,944), activity_target (5326,7) và 5.326 windows."
+            )
+        if actual_subjects != expected_subjects:
+            raise ValueError(
+                f"Canonical v1.0.2 phải có đủ S01-S22; nhận {sorted(actual_subjects)}."
+            )
+        expected_zero_fog = {"S06", "S07", "S08", "S10", "S14", "S18"}
+        actual_zero_fog = {sid for sid in expected_subjects if int(y[subjects == sid].sum()) == 0}
+        if actual_zero_fog != expected_zero_fog:
+            raise ValueError(
+                "Danh sách zero-FOG subjects không khớp canonical v1.0.2: "
+                f"{sorted(actual_zero_fog)}."
+            )
+
+    if X_activity.ndim != 3 or X_activity.shape[0] != n or X_activity.shape[1:] != (120, 12):
+        raise ValueError(f"X_activity phải có shape (N,120,12), nhận {X_activity.shape}.")
+    if X_features.ndim != 2 or X_features.shape[0] != n:
+        raise ValueError(f"X_features phải có shape (N,F), nhận {X_features.shape}.")
+    feature_names = np.asarray(data["feature_names"], dtype=str).reshape(-1)
+    if len(feature_names) != X_features.shape[1] or len(set(feature_names.tolist())) != len(feature_names):
+        raise ValueError("feature_names không khớp số cột hoặc có tên trùng.")
+    expected_channels = np.asarray([
+        "ankleL_acc_x", "ankleL_acc_y", "ankleL_acc_z",
+        "ankleL_gyro_x", "ankleL_gyro_y", "ankleL_gyro_z",
+        "ankleR_acc_x", "ankleR_acc_y", "ankleR_acc_z",
+        "ankleR_gyro_x", "ankleR_gyro_y", "ankleR_gyro_z",
+    ], dtype=str)
+    loaded_channels = np.asarray(data["channel_names"], dtype=str).reshape(-1)
+    if not np.array_equal(loaded_channels, expected_channels):
+        raise ValueError(
+            "channel_names/order không khớp 12 kênh canonical được CNN sử dụng: "
+            f"{loaded_channels.tolist()}"
+        )
+    if activity_target.shape != (n, 7):
+        raise ValueError(f"activity_target phải có shape (N,7), nhận {activity_target.shape}.")
+    for name, arr in {
+        "sensor_valid_mask": sensor_valid,
+        "activity_supervision_mask": activity_supervision,
+        "activity_loss_weight": activity_weight,
+        "subject_id": subjects,
+    }.items():
+        if arr.shape != (n,):
+            raise ValueError(f"{name} phải có shape ({n},), nhận {arr.shape}.")
+    if not np.isin(y, [0, 1]).all():
+        raise ValueError("y chỉ được chứa 0/1.")
+    if not np.isfinite(X_activity).all():
+        raise ValueError("X_activity có NaN/Inf.")
+    if np.isinf(X_features).any():
+        raise ValueError("X_features có Inf; chỉ NaN được phép và sẽ impute fold-locally.")
+    if not np.isfinite(activity_target).all() or (activity_target < -1e-6).any():
+        raise ValueError("activity_target chứa giá trị không hợp lệ.")
+    if not np.isfinite(activity_weight).all() or (activity_weight < 0).any():
+        raise ValueError("activity_loss_weight chứa giá trị không hợp lệ.")
+
+    qclass = np.asarray(data["sensor_quality_class"], dtype=str).reshape(-1)
+    if qclass.shape != (n,):
+        raise ValueError("sensor_quality_class không khớp số windows.")
+    expected_valid = np.isin(qclass, ["A0_NORMAL", "A1_PHYSIOLOGICAL_STILLNESS"])
+    if not np.array_equal(sensor_valid, expected_valid):
+        raise ValueError("sensor_valid_mask không nhất quán với sensor_quality_class.")
+    if (activity_supervision & (activity_target.sum(axis=1) <= 0)).any():
+        raise ValueError("Có activity_supervision_mask=True nhưng activity_target là zero.")
+    # Partial and low-coverage windows may also have normalized soft targets;
+    # they are retained as metadata but excluded from the primary CNN loss.
+    nonzero_targets = activity_target.sum(axis=1) > 0
+    if nonzero_targets.any() and not np.allclose(
+        activity_target[nonzero_targets].sum(axis=1), 1.0, atol=1e-4, rtol=0
+    ):
+        raise ValueError("Các hàng activity_target có nhãn phải được chuẩn hóa về tổng 1.")
+    if "activity_partial_mask" in data and np.asarray(data["activity_partial_mask"]).reshape(-1).shape != (n,):
+        raise ValueError("activity_partial_mask không khớp số windows.")
+    supervised_rows = activity_supervision & sensor_valid
+    if not sensor_valid.any():
+        raise ValueError("Không có sensor-valid windows để huấn luyện.")
+    if len(np.unique(subjects)) < 3:
+        raise ValueError("Cần tối thiểu 3 subjects để nested Group CV.")
+
+    # Metadata arrays used later must be one-dimensional and aligned.
+    aligned_fields = [
+        "recording_id", "segment_id", "window_index", "window_start_s",
+        "window_end_s_exclusive", "window_available_time_s",
+    ]
+    for key in aligned_fields:
+        arr = np.asarray(data[key]).reshape(-1)
+        if arr.shape != (n,):
+            raise ValueError(f"{key} không khớp N={n}.")
+        data[key] = arr
+    if len(np.unique(data["window_index"])) != n:
+        raise ValueError("window_index có giá trị trùng trong frozen NPZ.")
+    if not np.isfinite(data["window_start_s"].astype(float)).all() or not np.isfinite(data["window_end_s_exclusive"].astype(float)).all() or not np.isfinite(data["window_available_time_s"].astype(float)).all():
+        raise ValueError("Window timestamps chứa NaN/Inf.")
+    if (data["window_end_s_exclusive"].astype(float) <= data["window_start_s"].astype(float)).any():
+        raise ValueError("Có window_end_s_exclusive <= window_start_s.")
+    if (subjects == "").any() or (np.asarray(data["recording_id"]).astype(str) == "").any():
+        raise ValueError("subject_id/recording_id có giá trị rỗng.")
+    for key in ["session_id", "task_id", "window_id", "fog_ratio", "activity_coverage"]:
+        if key in data and np.asarray(data[key]).shape[0] != n:
+            raise ValueError(f"{key} không khớp N={n}.")
+
+    # Sample-level annotations are needed for episode evaluation.
+    sample_lengths = [len(np.asarray(data[k]).reshape(-1)) for k in (
+        "sample_subject_id", "sample_recording_id", "sample_segment_id", "sample_time_s",
+        "sample_fog_label", "sample_activity_label", "sample_fog_severity"
+    )]
+    if len(set(sample_lengths)) != 1:
+        raise ValueError("Các mảng sample_* không cùng độ dài.")
+    if not np.isfinite(np.asarray(data["sample_time_s"], dtype=float)).all():
+        raise ValueError("sample_time_s chứa giá trị không hữu hạn.")
+
+    dataset_sha256 = sha256_file(path)
+    if expected_sha256 and dataset_sha256.lower() != expected_sha256.lower():
+        raise ValueError(
+            f"Frozen NPZ SHA-256 không khớp bản đã chốt: expected={expected_sha256}, actual={dataset_sha256}. "
+            "Không thay input; xác minh đúng artifact trước khi training."
+        )
+
+    # Cross-check key manifest counts/shapes against loaded arrays.
+    manifest_dims = frozen_manifest.get("dimensions_and_integrity", {})
+    expected_shape = manifest_dims.get("X_activity_shape")
+    if expected_shape and list(X_activity.shape) != list(expected_shape):
+        raise ValueError("X_activity shape không khớp dimensions_and_integrity trong manifest.")
+    expected_feat_shape = manifest_dims.get("X_features_shape")
+    if expected_feat_shape and list(X_features.shape) != list(expected_feat_shape):
+        raise ValueError("X_features shape không khớp dimensions_and_integrity trong manifest.")
+    nan_masks = {
+        "feature_nan_total": np.ones(n, dtype=bool),
+        "feature_nan_in_sensor_valid_windows": sensor_valid,
+        "feature_nan_in_a2_windows": qclass == "A2_SENSOR_FAILURE",
+        "feature_nan_in_a3_windows": qclass == "A3_UNCERTAIN",
+        "feature_nan_in_sensor_invalid_windows": ~sensor_valid,
+    }
+    for key, row_mask in nan_masks.items():
+        if key in manifest_dims:
+            actual_nan = int(np.isnan(X_features[row_mask]).sum())
+            if int(manifest_dims[key]) != actual_nan:
+                raise ValueError(
+                    f"{key} trong manifest không khớp X_features/mask: "
+                    f"manifest={manifest_dims[key]}, actual={actual_nan}."
+                )
+    sensor_summary = frozen_manifest.get("sensor_quality_summary", {})
+    if not sensor_summary:
+        raise ValueError("Frozen manifest thiếu sensor_quality_summary.")
+    if sensor_summary:
+        if int(sensor_summary.get("n_windows_total", n)) != n:
+            raise ValueError("n_windows_total trong manifest không khớp NPZ.")
+        if int(sensor_summary.get("n_sensor_valid_windows", int(sensor_valid.sum()))) != int(sensor_valid.sum()):
+            raise ValueError("n_sensor_valid_windows trong manifest không khớp sensor_valid_mask.")
+        actual_a2 = int(np.sum(qclass == "A2_SENSOR_FAILURE"))
+        actual_a3 = int(np.sum(qclass == "A3_UNCERTAIN"))
+        if int(sensor_summary.get("n_a2_sensor_failure_windows", actual_a2)) != actual_a2:
+            raise ValueError("n_a2_sensor_failure_windows trong manifest không khớp quality class.")
+        if int(sensor_summary.get("n_a3_uncertain_windows", actual_a3)) != actual_a3:
+            raise ValueError("n_a3_uncertain_windows trong manifest không khớp quality class.")
+        if require_canonical_shape and (int(sensor_valid.sum()), actual_a2, actual_a3) != (5026, 299, 1):
+            raise ValueError(
+                "Sensor quality counts không khớp frozen v1.0.2 đã chốt: "
+                f"valid={int(sensor_valid.sum())}, A2={actual_a2}, A3={actual_a3}."
+            )
+        if require_canonical_shape:
+            expected_quality_counts = {
+                "fog_windows_total": 1159,
+                "nonfog_windows_total": 4167,
+                "fog_windows_sensor_valid": 1132,
+                "nonfog_windows_sensor_valid": 3894,
+                "fog_windows_a2": 27,
+                "nonfog_windows_a2": 272,
+                "fog_windows_a3": 0,
+                "nonfog_windows_a3": 1,
+                "activity_supervised_and_sensor_valid": 4943,
+            }
+            for key, expected in expected_quality_counts.items():
+                if int(sensor_summary.get(key, -1)) != expected:
+                    raise ValueError(
+                        f"Canonical sensor_quality_summary.{key} expected={expected}, "
+                        f"actual={sensor_summary.get(key)}."
+                    )
+            if int(manifest_dims.get("feature_nan_total", -1)) != 77051:
+                raise ValueError("Canonical v1.0.2 feature_nan_total không bằng 77.051.")
+            if int(manifest_dims.get("feature_nan_in_sensor_valid_windows", -1)) != 3528:
+                raise ValueError("Canonical v1.0.2 valid feature NaN không bằng 3.528.")
+            if int(manifest_dims.get("feature_nan_in_a2_windows", -1)) != 73523:
+                raise ValueError("Canonical v1.0.2 A2 feature NaN không bằng 73.523.")
+            if int(manifest_dims.get("feature_nan_in_a3_windows", -1)) != 0:
+                raise ValueError("Canonical v1.0.2 A3 feature NaN phải bằng 0.")
+            if int(manifest_dims.get("feature_inf_total", -1)) != 0:
+                raise ValueError("Canonical v1.0.2 feature_inf_total phải bằng 0.")
+
+    data.update({
+        "X_activity": X_activity,
+        "X_features": X_features,
+        "feature_names": feature_names,
+        "y": y,
+        "activity_target": activity_target,
+        "sensor_valid_mask": sensor_valid,
+        "activity_supervision_mask": activity_supervision,
+        "activity_loss_weight": activity_weight,
+        "sensor_quality_class": qclass,
+        "subject_id": subjects,
+        "frozen_manifest": frozen_manifest,
+        "dataset_sha256": dataset_sha256,
+        "dataset_path": str(path.resolve()),
+    })
+
+    # Independently reproduce the sample-derived episode count and sensor coverage
+    # audit embedded by the freezer before allowing Event-level evaluation.
+    derived_events = derive_ground_truth_events(data, fs=60.0)
+    if len(derived_events) != int(episode_audit.get("n_ground_truth_episodes", len(derived_events))):
+        raise ValueError(
+            "Ground-truth episodes reconstructed from sample_* do not match "
+            "ground_truth_episode_audit.n_ground_truth_episodes."
+        )
+    episode_counts = {
+        "episodes_with_window_overlap": 0,
+        "episodes_with_no_window_overlap": 0,
+        "episodes_fully_in_a2": 0,
+        "episodes_partially_in_a2": 0,
+        "episodes_fully_sensor_invalid": 0,
+        "episodes_partially_sensor_invalid": 0,
+        "episodes_with_a3_uncertain": 0,
+        "episodes_clean_sensor": 0,
+    }
+    for event in derived_events.to_dict(orient="records"):
+        same = (
+            (data["subject_id"] == event["subject_id"])
+            & (data["recording_id"].astype(str) == event["recording_id"])
+            & (data["segment_id"].astype(int) == int(event["segment_id"]))
+        )
+        overlap = same & (data["window_start_s"] < float(event["end_s"])) & (
+            data["window_end_s_exclusive"] > float(event["start_s"])
+        )
+        idx = np.flatnonzero(overlap)
+        if len(idx) == 0:
+            episode_counts["episodes_with_no_window_overlap"] += 1
+            continue
+        episode_counts["episodes_with_window_overlap"] += 1
+        a2 = qclass[idx] == "A2_SENSOR_FAILURE"
+        a3 = qclass[idx] == "A3_UNCERTAIN"
+        invalid = ~sensor_valid[idx]
+        if a2.all():
+            episode_counts["episodes_fully_in_a2"] += 1
+        elif a2.any():
+            episode_counts["episodes_partially_in_a2"] += 1
+        if invalid.all():
+            episode_counts["episodes_fully_sensor_invalid"] += 1
+        elif invalid.any():
+            episode_counts["episodes_partially_sensor_invalid"] += 1
+        if a3.any():
+            episode_counts["episodes_with_a3_uncertain"] += 1
+        if sensor_valid[idx].all():
+            episode_counts["episodes_clean_sensor"] += 1
+    for key, actual in episode_counts.items():
+        if key in episode_audit and int(episode_audit[key]) != int(actual):
+            raise ValueError(
+                f"Episode sensor-availability mismatch for {key}: "
+                f"manifest={episode_audit[key]}, reconstructed={actual}."
+            )
+    if require_canonical_shape:
+        expected_episode_counts = {
+            "n_ground_truth_episodes": 101,
+            "episodes_with_window_overlap": 101,
+            "episodes_with_no_window_overlap": 0,
+            "episodes_fully_in_a2": 6,
+            "episodes_partially_in_a2": 0,
+            "episodes_fully_sensor_invalid": 6,
+            "episodes_partially_sensor_invalid": 0,
+            "episodes_with_a3_uncertain": 0,
+            "episodes_clean_sensor": 95,
+        }
+        for key, expected in expected_episode_counts.items():
+            actual = len(derived_events) if key == "n_ground_truth_episodes" else episode_counts[key]
+            if int(actual) != expected:
+                raise ValueError(
+                    f"Canonical episode audit mismatch for {key}: expected={expected}, actual={actual}."
+                )
+        expected_affected_event_ids = {"38", "39", "68", "69", "70", "71"}
+        affected = episode_audit.get("affected_episodes", [])
+        actual_affected_event_ids = {str(item.get("event_id")) for item in affected}
+        if actual_affected_event_ids != expected_affected_event_ids:
+            raise ValueError(
+                "Canonical affected episode IDs không khớp frozen audit: "
+                f"{sorted(actual_affected_event_ids)}."
+            )
+
+    data["ground_truth_events"] = derived_events
+    data["episode_sensor_availability_audit"] = episode_counts
+    return data
+
+
+def seed_everything(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def resolve_device(device: str) -> torch.device:
+    if device == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    resolved = torch.device(device)
+    if resolved.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("Đã chọn CUDA nhưng torch.cuda.is_available() là False.")
+    return resolved
+
+
+def fit_activity_cnn(
+    X_activity: np.ndarray,
+    activity_target: np.ndarray,
+    activity_supervision_mask: np.ndarray,
+    activity_loss_weight: np.ndarray,
+    subject_ids: np.ndarray,
+    train_indices: np.ndarray,
+    *,
+    config: CNNConfig,
+    device: torch.device,
+) -> tuple[ActivityCNN, np.ndarray, np.ndarray, dict[str, Any]]:
+    """Fit only on primary-supervised rows in train_indices; return model and channel norm."""
+    train_indices = np.asarray(train_indices, dtype=int)
+    local_supervised = activity_supervision_mask[train_indices]
+    fit_indices = train_indices[local_supervised]
+    if len(fit_indices) < 2:
+        raise ValueError("Không đủ Activity-supervised & sensor-valid windows để fit CNN.")
+
+    # Channel moments are learned only from supervised, sensor-valid windows of this fit partition.
+    x_fit = X_activity[fit_indices].astype(np.float64, copy=False)
+    mean = x_fit.mean(axis=(0, 1)).astype(np.float32)
+    std = x_fit.std(axis=(0, 1)).astype(np.float32)
+    std[~np.isfinite(std) | (std < 1e-6)] = 1.0
+
+    x_train = ((X_activity[fit_indices] - mean[None, None, :]) / std[None, None, :]).transpose(0, 2, 1)
+    y_train = activity_target[fit_indices].astype(np.float32)
+    sample_weight = activity_loss_weight[fit_indices].astype(np.float32)
+    if sample_weight.sum() <= 0:
+        sample_weight = np.ones_like(sample_weight)
+
+    dataset = TensorDataset(
+        torch.from_numpy(np.ascontiguousarray(x_train, dtype=np.float32)),
+        torch.from_numpy(y_train),
+        torch.from_numpy(sample_weight),
+    )
+    generator = torch.Generator()
+    generator.manual_seed(int(config.seed))
+    loader = DataLoader(
+        dataset,
+        batch_size=max(2, int(config.batch_size)),
+        shuffle=True,
+        drop_last=False,
+        num_workers=0,
+        generator=generator,
+        pin_memory=(device.type == "cuda"),
+    )
+
+    seed_everything(config.seed)
+    model = ActivityCNN(dropout=config.dropout).to(device)
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay
+    )
+    losses: list[float] = []
+    model.train()
+    for epoch in range(int(config.epochs)):
+        weighted_loss = 0.0
+        weight_total = 0.0
+        for xb, yb, wb in loader:
+            xb = xb.to(device, non_blocking=True)
+            yb = yb.to(device, non_blocking=True)
+            wb = wb.to(device, non_blocking=True)
+            optimizer.zero_grad(set_to_none=True)
+            logits = model(xb)
+            per_row = -(yb * torch.log_softmax(logits, dim=1)).sum(dim=1)
+            loss = (per_row * wb).sum() / torch.clamp(wb.sum(), min=1e-8)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=5.0)
+            optimizer.step()
+            weighted_loss += float((per_row.detach() * wb).sum().cpu())
+            weight_total += float(wb.sum().cpu())
+        losses.append(weighted_loss / max(weight_total, 1e-8))
+
+    metadata = {
+        "n_fit_windows": int(len(fit_indices)),
+        "n_fit_subjects": int(len(np.unique(subject_ids[fit_indices]))),
+        "epochs": int(config.epochs),
+        "final_training_loss": float(losses[-1]),
+        "training_loss_history": losses,
+        "channel_mean": mean.tolist(),
+        "channel_std": std.tolist(),
+    }
+    return model, mean, std, metadata
+
+
+def predict_activity_cnn(
+    model: ActivityCNN,
+    X_activity: np.ndarray,
+    indices: np.ndarray,
+    mean: np.ndarray,
+    std: np.ndarray,
+    *,
+    device: torch.device,
+    batch_size: int = 512,
+) -> np.ndarray:
+    indices = np.asarray(indices, dtype=int)
+    if len(indices) == 0:
+        return np.empty((0, 7), dtype=np.float32)
+    x = ((X_activity[indices] - mean[None, None, :]) / std[None, None, :]).transpose(0, 2, 1)
+    tensor = torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32))
+    loader = DataLoader(TensorDataset(tensor), batch_size=batch_size, shuffle=False, num_workers=0)
+    probabilities: list[np.ndarray] = []
+    model.eval()
+    with torch.no_grad():
+        for (xb,) in loader:
+            logits = model(xb.to(device))
+            probabilities.append(torch.softmax(logits, dim=1).cpu().numpy())
+    return np.concatenate(probabilities, axis=0).astype(np.float32)
+
+
+def make_group_splits(
+    indices: np.ndarray,
+    y: np.ndarray,
+    subject_ids: np.ndarray,
+    *,
+    n_splits: int,
+    seed: int,
+    require_both_classes: bool = True,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Return absolute-index subject-disjoint splits, stratified at window level."""
+    indices = np.asarray(indices, dtype=int)
+    groups = subject_ids[indices]
+    n_groups = len(np.unique(groups))
+    folds = min(int(n_splits), n_groups)
+    if folds < 2:
+        raise ValueError("Group CV cần ít nhất 2 subjects trong training partition.")
+    splitter = StratifiedGroupKFold(n_splits=folds, shuffle=True, random_state=seed)
+    splits: list[tuple[np.ndarray, np.ndarray]] = []
+    try:
+        iterator = splitter.split(np.zeros(len(indices)), y[indices], groups=groups)
+        for tr_rel, va_rel in iterator:
+            tr_abs = indices[np.asarray(tr_rel, dtype=int)]
+            va_abs = indices[np.asarray(va_rel, dtype=int)]
+            if set(subject_ids[tr_abs]).intersection(set(subject_ids[va_abs])):
+                raise RuntimeError("Subject leakage detected in Group CV split.")
+            if require_both_classes and len(np.unique(y[tr_abs])) < 2:
+                raise ValueError("Một inner-training partition chỉ có một lớp FOG.")
+            splits.append((tr_abs, va_abs))
+    except ValueError as exc:
+        raise ValueError(f"Không tạo được StratifiedGroupKFold theo subject: {exc}") from exc
+    if len(splits) != folds:
+        raise RuntimeError(f"Tạo {len(splits)} folds, kỳ vọng {folds}.")
+    return splits
+
+
+def crossfit_activity_probabilities(
+    data: dict[str, Any],
+    indices: np.ndarray,
+    *,
+    n_splits: int,
+    seed: int,
+    cnn_config: CNNConfig,
+    device: torch.device,
+    log_prefix: str = "",
+) -> tuple[np.ndarray, list[dict[str, Any]]]:
+    """Generate OOF Activity probabilities; no row is predicted by a CNN trained on its subject."""
+    y = data["y"]
+    subjects = data["subject_id"]
+    splits = make_group_splits(indices, y, subjects, n_splits=n_splits, seed=seed, require_both_classes=False)
+    output = np.full((len(indices), 7), np.nan, dtype=np.float32)
+    global_to_local = {int(idx): pos for pos, idx in enumerate(indices.tolist())}
+    fold_meta: list[dict[str, Any]] = []
+    for fold_no, (fit_idx, pred_idx) in enumerate(splits, start=1):
+        cfg = CNNConfig(**{**asdict(cnn_config), "seed": int(seed + fold_no * 101)})
+        model, mean, std, fit_meta = fit_activity_cnn(
+            data["X_activity"], data["activity_target"], data["activity_supervision_mask"],
+            data["activity_loss_weight"], subjects, fit_idx, config=cfg, device=device,
+        )
+        probs = predict_activity_cnn(model, data["X_activity"], pred_idx, mean, std, device=device)
+        local_positions = np.asarray([global_to_local[int(i)] for i in pred_idx], dtype=int)
+        output[local_positions] = probs
+        fold_meta.append({
+            "fold": fold_no,
+            "fit_subjects": sorted(np.unique(subjects[fit_idx]).tolist()),
+            "oof_subjects": sorted(np.unique(subjects[pred_idx]).tolist()),
+            **fit_meta,
+        })
+        del model
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+        print(
+            f"{log_prefix}Activity OOF {fold_no}/{len(splits)}: "
+            f"fit_subjects={len(np.unique(subjects[fit_idx]))}, "
+            f"predict_subjects={len(np.unique(subjects[pred_idx]))}, "
+            f"supervised_windows={fit_meta['n_fit_windows']}",
+            flush=True,
+        )
+    if not np.isfinite(output).all():
+        raise RuntimeError("OOF Activity probability còn NaN; có window chưa được predict đúng một lần.")
+    if not np.allclose(output.sum(axis=1), 1.0, atol=1e-5):
+        raise RuntimeError("OOF Activity probabilities không sum về 1.")
+    return output, fold_meta
+
+
+def fit_feature_transform(
+    X_train: np.ndarray,
+    y_train: np.ndarray,
+    *,
+    k_values: Sequence[int],
+) -> tuple[SimpleImputer, StandardScaler, np.ndarray, dict[str, Any]]:
+    imputer = SimpleImputer(strategy="median", add_indicator=False, keep_empty_features=True)
+    x_imp = imputer.fit_transform(X_train)
+    if not np.isfinite(x_imp).all():
+        raise ValueError("Median imputer còn NaN/Inf; kiểm tra feature missingness trong fold.")
+    scaler = StandardScaler()
+    x_scaled = scaler.fit_transform(x_imp)
+    max_k = max(int(k) for k in k_values)
+    order = cfs_selection_order(x_scaled, y_train, max_features=max_k)
+    if len(order) < min(int(k) for k in k_values):
+        raise ValueError(
+            f"CFS chỉ tìm được {len(order)} feature hợp lệ; nhỏ hơn k nhỏ nhất {min(k_values)}."
+        )
+    meta = {
+        "n_input_features": int(X_train.shape[1]),
+        "n_cfs_ordered_features": int(len(order)),
+        "imputer_statistics": np.asarray(imputer.statistics_, dtype=float).tolist(),
+        "scaler_mean": np.asarray(scaler.mean_, dtype=float).tolist(),
+        "scaler_scale": np.asarray(scaler.scale_, dtype=float).tolist(),
+    }
+    return imputer, scaler, order, meta
+
+
+def cfs_selection_order(X: np.ndarray, y: np.ndarray, *, max_features: int) -> np.ndarray:
+    """Greedy CFS best-first order following the project's existing CFSSelector formula."""
+    X = np.asarray(X, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64).reshape(-1)
+    if X.ndim != 2 or len(y) != X.shape[0] or X.shape[1] == 0:
+        raise ValueError("Invalid CFS X/y shape.")
+    if not np.isfinite(X).all():
+        raise ValueError("CFS input must be finite; fit the imputer first.")
+    if len(np.unique(y)) != 2:
+        raise ValueError("CFS fitting labels must contain both FOG and Non-FOG.")
+
+    centered = X - X.mean(axis=0)
+    norms = np.sqrt(np.sum(centered ** 2, axis=0))
+    valid = norms > 1e-12
+    if not valid.any():
+        raise ValueError("No non-constant features remain for CFS.")
+    x_norm = np.zeros_like(centered)
+    x_norm[:, valid] = centered[:, valid] / norms[valid]
+    y_centered = y - y.mean()
+    y_norm = y_centered / max(np.sqrt(np.sum(y_centered ** 2)), 1e-12)
+    r_cf = np.abs(x_norm.T @ y_norm)
+    r_cf[~valid] = 0.0
+    r_ff = np.abs(x_norm.T @ x_norm)
+    np.fill_diagonal(r_ff, 0.0)
+
+    limit = min(int(max_features), int(valid.sum()))
+    remaining = set(np.flatnonzero(valid).tolist())
+    selected: list[int] = []
+    sum_rcf = 0.0
+    sum_rff = 0.0
+    for _ in range(limit):
+        k = len(selected) + 1
+        best_candidate = None
+        best_merit = -1.0
+        best_rff_sum = 0.0
+        for candidate in remaining:
+            cand_rcf = sum_rcf + r_cf[candidate]
+            cand_rff = sum_rff + (float(np.sum(r_ff[candidate, selected])) if selected else 0.0)
+            denom = math.sqrt(k + 2.0 * cand_rff)
+            merit = cand_rcf / denom if denom > 1e-12 else 0.0
+            if merit > best_merit:
+                best_candidate = candidate
+                best_merit = merit
+                best_rff_sum = cand_rff
+        if best_candidate is None:
+            break
+        selected.append(int(best_candidate))
+        remaining.remove(best_candidate)
+        sum_rcf += float(r_cf[best_candidate])
+        sum_rff = best_rff_sum
+    return np.asarray(selected, dtype=int)
+
+
+def parse_float_grid(text: str, *, name: str) -> tuple[float, ...]:
+    try:
+        values = tuple(float(x.strip()) for x in text.split(",") if x.strip())
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"{name} phải là các số phân tách bằng dấu phẩy.") from exc
+    if not values or not all(np.isfinite(values) for values in values):
+        raise argparse.ArgumentTypeError(f"{name} rỗng hoặc có giá trị không hữu hạn.")
+    return values
+
+
+def parse_gamma_grid(text: str) -> tuple[str | float, ...]:
+    values: list[str | float] = []
+    for raw in text.split(","):
+        item = raw.strip()
+        if not item:
+            continue
+        if item in {"scale", "auto"}:
+            values.append(item)
+        else:
+            try:
+                v = float(item)
+            except ValueError as exc:
+                raise argparse.ArgumentTypeError(f"gamma không hợp lệ: {item}") from exc
+            if not np.isfinite(v) or v <= 0:
+                raise argparse.ArgumentTypeError("gamma số phải >0 và hữu hạn.")
+            values.append(v)
+    if not values:
+        raise argparse.ArgumentTypeError("gamma-grid không được rỗng.")
+    return tuple(values)
+
+
+def parse_class_weight_grid(text: str) -> tuple[str, ...]:
+    values = tuple(x.strip().lower() for x in text.split(",") if x.strip())
+    allowed = {"none", "balanced", "custom"}
+    if not values or not set(values).issubset(allowed):
+        raise argparse.ArgumentTypeError("class-weight-grid chỉ nhận none,balanced,custom.")
+    if len(set(values)) != len(values):
+        raise argparse.ArgumentTypeError("class-weight-grid có lựa chọn trùng.")
+    return values
+
+
+def resolve_class_weight(name: str, custom_ratio: float) -> dict[int, float] | str | None:
+    if name == "none":
+        return None
+    if name == "balanced":
+        return "balanced"
+    if name == "custom":
+        if not np.isfinite(custom_ratio) or custom_ratio <= 0:
+            raise ValueError("custom_fog_weight_ratio phải >0.")
+        return {0: 1.0, 1: float(custom_ratio)}
+    raise ValueError(f"Unknown class weight: {name}")
+
+
+def make_param_grid(config: TrainerConfig, n_features: int) -> list[dict[str, Any]]:
+    k_values = tuple(int(k) for k in config.k_grid)
+    if any(k <= 0 for k in k_values):
+        raise ValueError("Mọi k trong CFS grid phải >0.")
+    if any(k > n_features for k in k_values):
+        raise ValueError(f"CFS k-grid {k_values} vượt số feature thực tế {n_features}.")
+    candidates = []
+    for k, alpha, c, gamma, cw in itertools.product(
+        k_values, config.alpha_grid, config.c_grid, config.gamma_grid, config.class_weight_grid
+    ):
+        if alpha < 0 or c <= 0:
+            raise ValueError("alpha phải >=0 và C phải >0.")
+        if cw == "custom" and config.custom_fog_weight_ratio <= 0:
+            raise ValueError("Custom class weight cần custom_fog_weight_ratio >0.")
+        candidates.append({"k": int(k), "alpha": float(alpha), "C": float(c), "gamma": gamma, "class_weight": cw})
+    return candidates
+
+
+def binary_metrics(y_true: np.ndarray, y_pred: np.ndarray, scores: np.ndarray | None = None) -> dict[str, Any]:
+    y_true = np.asarray(y_true, dtype=np.int8).reshape(-1)
+    y_pred = np.asarray(y_pred, dtype=np.int8).reshape(-1)
+    if len(y_true) == 0:
+        return {
+            "n": 0, "tp": 0, "tn": 0, "fp": 0, "fn": 0,
+            "sensitivity": None, "specificity": None, "geometric_mean": None,
+            "f1": None, "precision_ppv": None, "npv": None, "accuracy": None,
+            "confusion_matrix": [[0, 0], [0, 0]],
+            "roc_auc": None, "average_precision": None,
+        }
+    cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
+    tn, fp, fn, tp = (int(x) for x in cm.ravel())
+    sensitivity = tp / (tp + fn) if tp + fn else None
+    specificity = tn / (tn + fp) if tn + fp else None
+    gm = math.sqrt(sensitivity * specificity) if sensitivity is not None and specificity is not None else None
+    result: dict[str, Any] = {
+        "n": int(len(y_true)), "tp": tp, "tn": tn, "fp": fp, "fn": fn,
+        "sensitivity": sensitivity,
+        "specificity": specificity,
+        "geometric_mean": gm,
+        "f1": float(f1_score(y_true, y_pred, zero_division=0)),
+        "precision_ppv": float(precision_score(y_true, y_pred, zero_division=0)),
+        "npv": (tn / (tn + fn)) if tn + fn else None,
+        "accuracy": float((tp + tn) / len(y_true)),
+        "confusion_matrix": cm.tolist(),
+    }
+    if scores is not None and len(np.unique(y_true)) == 2:
+        scores = np.asarray(scores, dtype=float)
+        result["roc_auc"] = float(roc_auc_score(y_true, scores))
+        result["average_precision"] = float(average_precision_score(y_true, scores))
+    else:
+        result["roc_auc"] = None
+        result["average_precision"] = None
+    return result
+
+
+def pooled_metrics_from_counts(tp: int, tn: int, fp: int, fn: int) -> dict[str, Any]:
+    sens = tp / (tp + fn) if tp + fn else None
+    spec = tn / (tn + fp) if tn + fp else None
+    return {
+        "tp": int(tp), "tn": int(tn), "fp": int(fp), "fn": int(fn),
+        "sensitivity": sens, "specificity": spec,
+        "geometric_mean": math.sqrt(sens * spec) if sens is not None and spec is not None else None,
+        "f1": (2 * tp / (2 * tp + fp + fn)) if (2 * tp + fp + fn) else 0.0,
+        "precision_ppv": tp / (tp + fp) if tp + fp else 0.0,
+        "npv": tn / (tn + fn) if tn + fn else None,
+        "accuracy": (tp + tn) / max(tp + tn + fp + fn, 1),
+    }
+
+
+def monitored_hours(indices: np.ndarray, data: dict[str, Any], fallback_step: float = 1.0) -> float:
+    """Approximate sensor-available decision time using one stride per valid window."""
+    if len(indices) == 0:
+        return 0.0
+    frame = pd.DataFrame({
+        "recording": data["recording_id"][indices].astype(str),
+        "segment": data["segment_id"][indices].astype(str),
+        "start": data["window_start_s"][indices].astype(float),
+    })
+    n_steps = 0
+    for _, group in frame.groupby(["recording", "segment"], sort=False):
+        starts = np.sort(group["start"].unique())
+        if len(starts) <= 1:
+            n_steps += len(starts)
+        else:
+            diffs = np.diff(starts)
+            positive = diffs[diffs > 1e-8]
+            stride = float(np.median(positive)) if len(positive) else fallback_step
+            # Count one nominal decision interval for each valid window.
+            n_steps += len(starts)
+    return float(n_steps * fallback_step / 3600.0)
+
+
+def derive_ground_truth_events(data: dict[str, Any], fs: float = 60.0) -> pd.DataFrame:
+    sample = pd.DataFrame({
+        "subject": np.asarray(data["sample_subject_id"], dtype=str),
+        "recording": np.asarray(data["sample_recording_id"], dtype=str),
+        "segment": np.asarray(data["sample_segment_id"], dtype=np.int64),
+        "time": np.asarray(data["sample_time_s"], dtype=float),
+        "fog": np.asarray(data["sample_fog_label"], dtype=float),
+    })
+    records: list[dict[str, Any]] = []
+    event_id = 0
+    max_step = 1.5 / float(fs) + 1e-8
+    for keys, group in sample.groupby(["subject", "recording", "segment"], sort=False):
+        group = group.sort_values("time", kind="stable")
+        times = group["time"].to_numpy(float)
+        fog = group["fog"].to_numpy(float)
+        positive = np.isfinite(fog) & (fog == 1)
+        start: int | None = None
+        for i in range(len(fog)):
+            contiguous = i > 0 and positive[i] and positive[i - 1] and (times[i] - times[i - 1]) <= max_step
+            if positive[i] and start is None:
+                start = i
+            elif positive[i] and start is not None and not contiguous:
+                records.append({
+                    "event_id": event_id, "subject_id": str(keys[0]), "recording_id": str(keys[1]),
+                    "segment_id": int(keys[2]), "start_s": float(times[start]),
+                    "end_s": float(times[i - 1] + 1.0 / fs),
+                })
+                event_id += 1
+                start = i
+            elif not positive[i] and start is not None:
+                records.append({
+                    "event_id": event_id, "subject_id": str(keys[0]), "recording_id": str(keys[1]),
+                    "segment_id": int(keys[2]), "start_s": float(times[start]),
+                    "end_s": float(times[i - 1] + 1.0 / fs),
+                })
+                event_id += 1
+                start = None
+        if start is not None:
+            records.append({
+                "event_id": event_id, "subject_id": str(keys[0]), "recording_id": str(keys[1]),
+                "segment_id": int(keys[2]), "start_s": float(times[start]),
+                "end_s": float(times[-1] + 1.0 / fs),
+            })
+            event_id += 1
+    return pd.DataFrame(records, columns=["event_id", "subject_id", "recording_id", "segment_id", "start_s", "end_s"])
+
+
+def classify_episode_sensor_availability(event: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+    same = (
+        (data["subject_id"] == event["subject_id"])
+        & (data["recording_id"].astype(str) == event["recording_id"])
+        & (data["segment_id"].astype(int) == int(event["segment_id"]))
+    )
+    overlap = same & (data["window_start_s"] < float(event["end_s"])) & (data["window_end_s_exclusive"] > float(event["start_s"]))
+    idx = np.flatnonzero(overlap)
+    if len(idx) == 0:
+        status = "NO_WINDOW_OVERLAP"
+        n_a2 = n_a3 = 0
+    else:
+        valid = np.asarray(data["sensor_valid_mask"], dtype=bool)[idx]
+        if "sensor_quality_class" in data:
+            qclass = np.asarray(data["sensor_quality_class"], dtype=str)[idx]
+            n_a2 = int(np.sum(qclass == "A2_SENSOR_FAILURE"))
+            n_a3 = int(np.sum(qclass == "A3_UNCERTAIN"))
+        else:
+            n_a2 = int((~valid).sum())
+            n_a3 = 0
+        if valid.all():
+            status = "CLEAN_SENSOR"
+        elif (~valid).all():
+            status = "FULLY_SENSOR_INVALID"
+        else:
+            status = "PARTIALLY_SENSOR_INVALID"
+    return {
+        **event,
+        "overlapping_windows": int(len(idx)),
+        "overlapping_a2_windows": int(n_a2),
+        "overlapping_a3_windows": int(n_a3),
+        "overlapping_invalid_windows": int(n_a2 + n_a3),
+        "has_a3_uncertainty": bool(n_a3 > 0),
+        "sensor_status": status,
+    }
+
+
+def build_predicted_events(
+    indices: np.ndarray,
+    predictions: np.ndarray,
+    data: dict[str, Any],
+    *,
+    fallback_step_sec: float,
+) -> list[dict[str, Any]]:
+    rows = pd.DataFrame({
+        "index": indices,
+        "subject": data["subject_id"][indices].astype(str),
+        "recording": data["recording_id"][indices].astype(str),
+        "segment": data["segment_id"][indices].astype(int),
+        "start": data["window_start_s"][indices].astype(float),
+        "end": data["window_end_s_exclusive"][indices].astype(float),
+        "available": data["window_available_time_s"][indices].astype(float),
+        "pred": np.asarray(predictions, dtype=np.int8),
+    })
+    events: list[dict[str, Any]] = []
+    for keys, group in rows.groupby(["subject", "recording", "segment"], sort=False):
+        group = group.sort_values("start", kind="stable").reset_index(drop=True)
+        starts = np.sort(group["start"].unique())
+        diffs = np.diff(starts)
+        positive_diffs = diffs[diffs > 1e-8]
+        stride = float(np.median(positive_diffs)) if len(positive_diffs) else fallback_step_sec
+        merge_gap = max(fallback_step_sec, stride) * 1.5 + 1e-6
+        active: list[pd.Series] = []
+        last_start: float | None = None
+        def emit() -> None:
+            if not active:
+                return
+            events.append({
+                "pred_event_id": len(events),
+                "subject_id": str(keys[0]), "recording_id": str(keys[1]), "segment_id": int(keys[2]),
+                "start_s": float(min(row["start"] for row in active)),
+                "end_s": float(max(row["end"] for row in active)),
+                "alert_time_s": float(min(row["available"] for row in active)),
+                "source_window_indices": [int(row["index"]) for row in active],
+            })
+        for _, row in group.iterrows():
+            if int(row["pred"]) == 0:
+                emit()
+                active = []
+                last_start = None
+                continue
+            if active and last_start is not None and float(row["start"]) - last_start > merge_gap:
+                emit()
+                active = []
+            active.append(row)
+            last_start = float(row["start"])
+        emit()
+    return events
+
+
+def match_events_one_to_one(
+    ground_truth: Sequence[dict[str, Any]],
+    predicted: Sequence[dict[str, Any]],
+    *,
+    iou_threshold: float = 0.0,
+) -> list[tuple[int, int, float]]:
+    if not ground_truth or not predicted:
+        return []
+    reward = np.full((len(ground_truth), len(predicted)), -1e6, dtype=float)
+    ious = np.zeros_like(reward)
+    for i, gt in enumerate(ground_truth):
+        for j, pred in enumerate(predicted):
+            if (gt["subject_id"], gt["recording_id"], int(gt["segment_id"])) != (
+                pred["subject_id"], pred["recording_id"], int(pred["segment_id"])
+            ):
+                continue
+            intersection = max(0.0, min(float(gt["end_s"]), float(pred["end_s"])) - max(float(gt["start_s"]), float(pred["start_s"])))
+            if intersection <= 0:
+                continue
+            union = max(float(gt["end_s"]), float(pred["end_s"])) - min(float(gt["start_s"]), float(pred["start_s"]))
+            iou = intersection / union if union > 0 else 0.0
+            ious[i, j] = iou
+            if iou >= iou_threshold:
+                # The 1000 term maximizes number of matches before total IoU.
+                reward[i, j] = 1000.0 + iou
+    row_ind, col_ind = linear_sum_assignment(-reward)
+    matches = []
+    for i, j in zip(row_ind.tolist(), col_ind.tolist()):
+        if reward[i, j] > 0:
+            matches.append((i, j, float(ious[i, j])))
+    return matches
+
+
+def evaluate_events_for_subject(
+    subject: str,
+    data: dict[str, Any],
+    test_indices_all: np.ndarray,
+    test_indices_valid: np.ndarray,
+    predictions_valid: np.ndarray,
+    *,
+    step_fallback_sec: float,
+    iou_thresholds: Sequence[float],
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    all_gt = data.get("ground_truth_events")
+    if not isinstance(all_gt, pd.DataFrame):
+        all_gt = derive_ground_truth_events(data)
+    gt_subject = all_gt[all_gt["subject_id"] == subject].to_dict(orient="records")
+    availability = [classify_episode_sensor_availability(event, data) for event in gt_subject]
+    clean_gt = [e for e in availability if e["sensor_status"] == "CLEAN_SENSOR"]
+    fully_invalid = [e for e in availability if e["sensor_status"] == "FULLY_SENSOR_INVALID"]
+    partially_invalid = [e for e in availability if e["sensor_status"] == "PARTIALLY_SENSOR_INVALID"]
+    no_overlap = [e for e in availability if e["sensor_status"] == "NO_WINDOW_OVERLAP"]
+
+    pred_events = build_predicted_events(
+        test_indices_valid, predictions_valid, data, fallback_step_sec=step_fallback_sec
+    )
+    # Predictions overlapping unassessable GT episodes are not counted as false events.
+    unassessable = fully_invalid + partially_invalid + no_overlap
+    excluded_pred_ids: set[int] = set()
+    for pred in pred_events:
+        for gt in unassessable:
+            if (pred["recording_id"], pred["segment_id"]) != (gt["recording_id"], gt["segment_id"]):
+                continue
+            if min(pred["end_s"], gt["end_s"]) > max(pred["start_s"], gt["start_s"]):
+                excluded_pred_ids.add(int(pred["pred_event_id"]))
+                break
+    assessable_predictions = [p for p in pred_events if int(p["pred_event_id"]) not in excluded_pred_ids]
+    matches = match_events_one_to_one(clean_gt, assessable_predictions, iou_threshold=0.0)
+    matched_gt = {i for i, _, _ in matches}
+    matched_pred = {j for _, j, _ in matches}
+    matched_pred_ids = {int(assessable_predictions[j]["pred_event_id"]) for j in matched_pred}
+    matched_gt_by_pred_id = {
+        int(assessable_predictions[j]["pred_event_id"]): clean_gt[i]
+        for i, j, _ in matches
+    }
+    delays = []
+    for i, j, _ in matches:
+        delays.append(float(assessable_predictions[j]["alert_time_s"] - clean_gt[i]["start_s"]))
+
+    strict = {}
+    for threshold in iou_thresholds:
+        m = match_events_one_to_one(clean_gt, assessable_predictions, iou_threshold=float(threshold))
+        strict[f"episode_sensitivity_iou_ge_{threshold:g}"] = len(m) / len(clean_gt) if clean_gt else None
+        strict[f"episode_matches_iou_ge_{threshold:g}"] = len(m)
+
+    hours = monitored_hours(test_indices_valid, data, fallback_step=step_fallback_sec)
+    false_events = len(assessable_predictions) - len(matched_pred)
+    matched_count = len(matches)
+    summary = {
+        "subject_id": subject,
+        "n_ground_truth_episodes": len(gt_subject),
+        "episodes_clean_sensor": len(clean_gt),
+        "episodes_fully_sensor_invalid": len(fully_invalid),
+        "episodes_partially_sensor_invalid": len(partially_invalid),
+        "episodes_no_window_overlap": len(no_overlap),
+        "episodes_with_a3_uncertainty": int(sum(bool(e.get("has_a3_uncertainty", False)) for e in availability)),
+        "n_predicted_events_total": len(pred_events),
+        "n_predicted_events_excluded_near_unassessable_gt": len(excluded_pred_ids),
+        "n_predicted_events_assessable": len(assessable_predictions),
+        "matched_episodes_overlap_gt_0": matched_count,
+        "episode_sensitivity_overlap_gt_0": matched_count / len(clean_gt) if clean_gt else None,
+        "episode_precision_overlap_gt_0": matched_count / len(assessable_predictions) if assessable_predictions else None,
+        "episode_f1_overlap_gt_0": (
+            2 * matched_count / (len(clean_gt) + len(assessable_predictions))
+            if len(clean_gt) + len(assessable_predictions) else None
+        ),
+        "false_predicted_episodes": false_events,
+        "sensor_valid_monitoring_hours": hours,
+        "false_episodes_per_hour": false_events / hours if hours > 0 else None,
+        "mean_detection_delay_s": float(np.mean(delays)) if delays else None,
+        "median_detection_delay_s": float(np.median(delays)) if delays else None,
+        **strict,
+    }
+    event_rows = []
+    for i, gt in enumerate(availability):
+        event_rows.append({
+            **gt,
+            "held_out_subject": subject,
+            "is_clean_for_event_evaluation": gt["sensor_status"] == "CLEAN_SENSOR",
+        })
+    prediction_rows = []
+    for j, pred in enumerate(pred_events):
+        pred_id = int(pred["pred_event_id"])
+        matched = pred_id in matched_pred_ids
+        match_gt = matched_gt_by_pred_id.get(pred_id)
+        prediction_rows.append({
+            **{k: v for k, v in pred.items() if k != "source_window_indices"},
+            "held_out_subject": subject,
+            "matched_clean_gt_episode": matched,
+            "matched_gt_event_id": (match_gt.get("event_id") if match_gt else None),
+            "excluded_near_unassessable_gt": int(pred["pred_event_id"]) in excluded_pred_ids,
+        })
+    return summary, event_rows, prediction_rows
+
+
+def make_candidates_table(results: dict[str, dict[str, Any]], fold_count: int) -> pd.DataFrame:
+    rows = []
+    for key, entry in results.items():
+        metrics = pooled_metrics_from_counts(entry["tp"], entry["tn"], entry["fp"], entry["fn"])
+        fold_gm = [x for x in entry["fold_gm"] if x is not None]
+        rows.append({
+            **entry["params"],
+            "inner_folds": fold_count,
+            "inner_validation_windows": entry["n"],
+            "tp": entry["tp"], "tn": entry["tn"], "fp": entry["fp"], "fn": entry["fn"],
+            "inner_oof_gm_from_counts": metrics["geometric_mean"],
+            "mean_inner_fold_gm": float(np.mean(fold_gm)) if fold_gm else None,
+            "inner_oof_sensitivity": metrics["sensitivity"],
+            "inner_oof_specificity": metrics["specificity"],
+            "inner_oof_f1": metrics["f1"],
+            "mean_fold_roc_auc": float(np.mean(entry["fold_auc"])) if entry["fold_auc"] else None,
+        })
+    return pd.DataFrame(rows).sort_values(
+        ["inner_oof_gm_from_counts", "inner_oof_f1", "inner_oof_sensitivity", "inner_oof_specificity"],
+        ascending=False,
+        na_position="last",
+    ).reset_index(drop=True)
+
+
+def tune_inner_cv(
+    data: dict[str, Any],
+    outer_train_idx: np.ndarray,
+    candidates: Sequence[dict[str, Any]],
+    *,
+    trainer_config: TrainerConfig,
+    cnn_config: CNNConfig,
+    device: torch.device,
+    outer_fold_number: int,
+) -> tuple[dict[str, Any], pd.DataFrame]:
+    splits = make_group_splits(
+        outer_train_idx, data["y"], data["subject_id"],
+        n_splits=trainer_config.inner_folds, seed=trainer_config.seed + outer_fold_number,
+    )
+    accum: dict[str, dict[str, Any]] = {}
+    for params in candidates:
+        key = json.dumps(params, sort_keys=True)
+        accum[key] = {
+            "params": params, "tp": 0, "tn": 0, "fp": 0, "fn": 0,
+            "fold_gm": [], "fold_auc": [], "n": 0,
+        }
+
+    for inner_no, (inner_train_idx, inner_val_idx) in enumerate(splits, start=1):
+        prefix = f"[Outer {outer_fold_number:02d} | Inner {inner_no:02d}/{len(splits)}] "
+        print(
+            f"{prefix}fit subjects={len(np.unique(data['subject_id'][inner_train_idx]))}, "
+            f"validation subjects={len(np.unique(data['subject_id'][inner_val_idx]))}", flush=True,
+        )
+
+        # Meta-training Activity probabilities are OOF by subject within inner train.
+        p_train, _ = crossfit_activity_probabilities(
+            data, inner_train_idx,
+            n_splits=trainer_config.oof_cnn_folds,
+            seed=trainer_config.seed + outer_fold_number * 1000 + inner_no * 37,
+            cnn_config=cnn_config,
+            device=device,
+            log_prefix=prefix,
+        )
+        # Inner-validation activity predictions come from CNN trained on all inner-train subjects.
+        full_cnn_cfg = CNNConfig(**{**asdict(cnn_config), "seed": trainer_config.seed + outer_fold_number * 1000 + inner_no * 41})
+        cnn_model, channel_mean, channel_std, cnn_meta = fit_activity_cnn(
+            data["X_activity"], data["activity_target"], data["activity_supervision_mask"],
+            data["activity_loss_weight"], data["subject_id"], inner_train_idx,
+            config=full_cnn_cfg, device=device,
+        )
+        p_val = predict_activity_cnn(
+            cnn_model, data["X_activity"], inner_val_idx, channel_mean, channel_std, device=device
+        )
+        del cnn_model
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+
+        imputer, scaler, cfs_order, _ = fit_feature_transform(
+            data["X_features"][inner_train_idx], data["y"][inner_train_idx], k_values=trainer_config.k_grid
+        )
+        x_train_scaled = scaler.transform(imputer.transform(data["X_features"][inner_train_idx]))
+        x_val_scaled = scaler.transform(imputer.transform(data["X_features"][inner_val_idx]))
+        for params in candidates:
+            acc = accum[json.dumps(params, sort_keys=True)]
+            k = int(params["k"])
+            selected = np.sort(cfs_order[:k])
+            x_train_cfs = x_train_scaled[:, selected]
+            x_val_cfs = x_val_scaled[:, selected]
+            alpha = float(params["alpha"])
+            x_train_fusion = np.concatenate([x_train_cfs, alpha * p_train], axis=1)
+            x_val_fusion = np.concatenate([x_val_cfs, alpha * p_val], axis=1)
+            model = SVC(
+                kernel="rbf", C=float(params["C"]), gamma=params["gamma"],
+                class_weight=resolve_class_weight(str(params["class_weight"]), trainer_config.custom_fog_weight_ratio),
+                probability=False, cache_size=trainer_config.svm_cache_size_mb,
+            )
+            model.fit(x_train_fusion, data["y"][inner_train_idx])
+            score = model.decision_function(x_val_fusion)
+            pred = (score > 0.0).astype(np.int8)
+            m = binary_metrics(data["y"][inner_val_idx], pred, score)
+            acc["tp"] += m["tp"]
+            acc["tn"] += m["tn"]
+            acc["fp"] += m["fp"]
+            acc["fn"] += m["fn"]
+            acc["n"] += m["n"]
+            acc["fold_gm"].append(m["geometric_mean"])
+            if m["roc_auc"] is not None:
+                acc["fold_auc"].append(m["roc_auc"])
+        print(f"{prefix}inner fold complete | val windows={len(inner_val_idx)} | CNN loss={cnn_meta['final_training_loss']:.4f}", flush=True)
+
+    table = make_candidates_table(accum, len(splits))
+    if table.empty or table["inner_oof_gm_from_counts"].isna().all():
+        raise RuntimeError("Không có candidate SVM/CFS hợp lệ sau Inner CV.")
+    best_row = table.iloc[0].to_dict()
+    best = {
+        "k": int(best_row["k"]), "alpha": float(best_row["alpha"]), "C": float(best_row["C"]),
+        "gamma": best_row["gamma"], "class_weight": str(best_row["class_weight"]),
+    }
+    return best, table
+
+
+def fit_outer_model(
+    data: dict[str, Any],
+    outer_train_idx: np.ndarray,
+    outer_test_valid_idx: np.ndarray,
+    params: dict[str, Any],
+    *,
+    trainer_config: TrainerConfig,
+    cnn_config: CNNConfig,
+    device: torch.device,
+    outer_fold_number: int,
+    output_dir: Path,
+    subject_name: str,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
+    prefix = f"[Outer {outer_fold_number:02d} | {subject_name}] "
+    print(prefix + "Generate outer-training OOF Activity probabilities", flush=True)
+    p_train, oof_meta = crossfit_activity_probabilities(
+        data, outer_train_idx,
+        n_splits=trainer_config.oof_cnn_folds,
+        seed=trainer_config.seed + outer_fold_number * 10007,
+        cnn_config=cnn_config,
+        device=device,
+        log_prefix=prefix,
+    )
+
+    print(prefix + "Fit final Activity CNN on all outer-training subjects", flush=True)
+    final_cnn_config = CNNConfig(**{**asdict(cnn_config), "seed": trainer_config.seed + outer_fold_number * 1013})
+    final_cnn, channel_mean, channel_std, final_cnn_meta = fit_activity_cnn(
+        data["X_activity"], data["activity_target"], data["activity_supervision_mask"],
+        data["activity_loss_weight"], data["subject_id"], outer_train_idx,
+        config=final_cnn_config, device=device,
+    )
+    p_test = predict_activity_cnn(
+        final_cnn, data["X_activity"], outer_test_valid_idx,
+        channel_mean, channel_std, device=device,
+    )
+
+    imputer, scaler, cfs_order, transform_meta = fit_feature_transform(
+        data["X_features"][outer_train_idx], data["y"][outer_train_idx],
+        k_values=(int(params["k"]),),
+    )
+    x_train_scaled = scaler.transform(imputer.transform(data["X_features"][outer_train_idx]))
+    x_test_scaled = (
+        scaler.transform(imputer.transform(data["X_features"][outer_test_valid_idx]))
+        if len(outer_test_valid_idx) else np.empty((0, x_train_scaled.shape[1]), dtype=np.float64)
+    )
+    selected = np.sort(cfs_order[: int(params["k"])])
+    alpha = float(params["alpha"])
+    x_train = np.concatenate([x_train_scaled[:, selected], alpha * p_train], axis=1)
+    x_test = np.concatenate([x_test_scaled[:, selected], alpha * p_test], axis=1)
+
+    svm = SVC(
+        kernel="rbf", C=float(params["C"]), gamma=params["gamma"],
+        class_weight=resolve_class_weight(str(params["class_weight"]), trainer_config.custom_fog_weight_ratio),
+        probability=False, cache_size=trainer_config.svm_cache_size_mb,
+    )
+    svm.fit(x_train, data["y"][outer_train_idx])
+    if len(outer_test_valid_idx):
+        scores = svm.decision_function(x_test).astype(float)
+        predictions = (scores > 0.0).astype(np.int8)
+    else:
+        scores = np.empty(0, dtype=float)
+        predictions = np.empty(0, dtype=np.int8)
+
+    model_dir = output_dir / "models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    safe_subject = subject_name.replace("/", "_").replace("\\", "_")
+    model_prefix = model_dir / f"outer_{outer_fold_number:02d}_{safe_subject}"
+    joblib.dump({
+        "trainer_version": TRAINER_VERSION,
+        "dataset_sha256": data["dataset_sha256"],
+        "held_out_subject": subject_name,
+        "selected_feature_indices": selected,
+        "selected_feature_names": data["feature_names"][selected].tolist(),
+        "imputer": imputer,
+        "scaler": scaler,
+        "svm": svm,
+        "fusion_alpha": alpha,
+        "svm_params": params,
+        "decision_threshold": 0.0,
+        "activity_channel_mean": channel_mean,
+        "activity_channel_std": channel_std,
+        "activity_cnn_config": asdict(final_cnn_config),
+        "activity_cnn_architecture": "Conv1D(32,64,96)-GroupNorm-GELU-GlobalAvgPool-FC(64)-7",
+        "activity_oof_folds": trainer_config.oof_cnn_folds,
+    }, model_prefix.with_suffix(".joblib"))
+    cnn_checkpoint_path = Path(str(model_prefix) + "_activity_cnn.pt")
+    torch.save({
+        "state_dict": {k: v.detach().cpu() for k, v in final_cnn.state_dict().items()},
+        "input_mean": channel_mean,
+        "input_std": channel_std,
+        "architecture": "ActivityCNN_12x120_to_7",
+        "config": asdict(final_cnn_config),
+    }, cnn_checkpoint_path)
+
+    metadata = {
+        "held_out_subject": subject_name,
+        "outer_train_subjects": sorted(np.unique(data["subject_id"][outer_train_idx]).tolist()),
+        "params": params,
+        "selected_feature_indices": selected.tolist(),
+        "selected_feature_names": data["feature_names"][selected].tolist(),
+        "feature_transform": transform_meta,
+        "activity_final_fit": final_cnn_meta,
+        "activity_oof_fits": oof_meta,
+        "model_joblib": str(model_prefix.with_suffix(".joblib")),
+        "model_activity_cnn": str(cnn_checkpoint_path),
+    }
+    del final_cnn
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    return predictions, scores, p_test, metadata
+
+
+def activity_branch_metrics(
+    test_indices_valid: np.ndarray,
+    activity_probabilities: np.ndarray,
+    data: dict[str, Any],
+) -> dict[str, Any]:
+    """Evaluate Activity branch only where primary Activity ground truth is available."""
+    mask = data["activity_supervision_mask"][test_indices_valid]
+    if not mask.any():
+        return {"n_activity_eval_windows": 0, "top1_accuracy": None, "macro_f1": None, "balanced_accuracy": None, "soft_target_cross_entropy": None}
+    target = data["activity_target"][test_indices_valid][mask]
+    prob = np.asarray(activity_probabilities, dtype=float)[mask]
+    y_true = np.argmax(target, axis=1) + 1
+    y_pred = np.argmax(prob, axis=1) + 1
+    eps = 1e-8
+    soft_ce = -np.sum(target * np.log(np.clip(prob, eps, 1.0)), axis=1)
+    return {
+        "n_activity_eval_windows": int(mask.sum()),
+        "top1_accuracy": float(accuracy_score(y_true, y_pred)),
+        "macro_f1": float(f1_score(y_true, y_pred, labels=np.arange(1, 8), average="macro", zero_division=0)),
+        "balanced_accuracy": float(balanced_accuracy_score(y_true, y_pred)),
+        "soft_target_cross_entropy": float(np.mean(soft_ce)),
+    }
+
+
+def activity_stratum_metrics(
+    test_indices_valid: np.ndarray,
+    predictions: np.ndarray,
+    scores: np.ndarray,
+    data: dict[str, Any],
+) -> list[dict[str, Any]]:
+    rows = []
+    supervision = data["activity_supervision_mask"][test_indices_valid]
+    targets = data["activity_target"][test_indices_valid]
+    if not supervision.any():
+        return rows
+    dominant = np.argmax(targets, axis=1) + 1
+    categories = {
+        "Walking": np.isin(dominant, ACTIVITY_GROUPS["Walking"]),
+        "Static": np.isin(dominant, ACTIVITY_GROUPS["Static"]),
+        "Transitions": np.isin(dominant, ACTIVITY_GROUPS["Transitions"]),
+        "Turning": np.isin(dominant, ACTIVITY_GROUPS["Turning"]),
+    }
+    for name, group_mask in categories.items():
+        mask = supervision & group_mask
+        if mask.any():
+            metrics = binary_metrics(data["y"][test_indices_valid][mask], predictions[mask], scores[mask])
+            rows.append({"activity_context": name, **metrics})
+    return rows
+
+
+def run_training(
+    data: dict[str, Any],
+    output_dir: str | Path,
+    *,
+    trainer_config: TrainerConfig,
+    cnn_config: CNNConfig,
+    device: torch.device,
+    outer_subjects: Sequence[str] | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    output = Path(output_dir)
+    if output.exists() and any(output.iterdir()):
+        raise FileExistsError(
+            f"Output directory không rỗng: {output}. Chọn output mới để không ghi đè kết quả training cũ."
+        )
+    output.mkdir(parents=True, exist_ok=True)
+    subjects = np.unique(data["subject_id"])
+    if outer_subjects is None and len(subjects) != 22:
+        raise ValueError(
+            f"Full canonical LOSO cần đúng 22 subjects, nhưng frozen dataset có {len(subjects)}. "
+            "Dùng --outer-subjects cho development run hoặc kiểm tra dataset."
+        )
+    selected_subjects = sorted(subjects.tolist()) if outer_subjects is None else [str(x) for x in outer_subjects]
+    unknown = sorted(set(selected_subjects) - set(subjects.tolist()))
+    if unknown:
+        raise ValueError(f"Unknown outer subjects: {unknown}")
+    if len(selected_subjects) < 1:
+        raise ValueError("No outer subjects selected.")
+
+    valid = data["sensor_valid_mask"]
+    all_valid_indices = np.flatnonzero(valid)
+    candidates = make_param_grid(trainer_config, data["X_features"].shape[1])
+    fold_previews = []
+    for subject in selected_subjects:
+        test_all = np.flatnonzero(data["subject_id"] == subject)
+        train_idx = all_valid_indices[data["subject_id"][all_valid_indices] != subject]
+        test_valid = test_all[valid[test_all]]
+        if len(np.unique(data["y"][train_idx])) < 2:
+            raise ValueError(f"Outer fold {subject}: outer-training valid windows chỉ có một class.")
+        if len(np.unique(data["subject_id"][train_idx])) < 3:
+            raise ValueError(f"Outer fold {subject}: cần ít nhất 3 training subjects cho inner/OOF Group CV.")
+        fold_previews.append({
+            "held_out_subject": subject,
+            "n_train_sensor_valid": int(len(train_idx)),
+            "n_test_all": int(len(test_all)),
+            "n_test_sensor_valid": int(len(test_valid)),
+            "n_test_a2": int(np.sum(data["sensor_quality_class"][test_all] == "A2_SENSOR_FAILURE")),
+            "n_test_a3": int(np.sum(data["sensor_quality_class"][test_all] == "A3_UNCERTAIN")),
+            "train_subject_count": int(len(np.unique(data["subject_id"][train_idx]))),
+        })
+    print(
+        f"Dataset validated: N={len(data['y'])}, subjects={len(subjects)}, "
+        f"sensor-valid={int(valid.sum())}, features={data['X_features'].shape[1]}, "
+        f"CNN device={device}, candidates={len(candidates)}",
+        flush=True,
+    )
+    if dry_run:
+        preview = {
+            "status": "DRY_RUN_VALIDATION_PASS",
+            "trainer_version": TRAINER_VERSION,
+            "dataset_path": data["dataset_path"],
+            "dataset_sha256": data["dataset_sha256"],
+            "dataset_version": _scalar_string(data.get("dataset_version", "")),
+            "n_windows": int(len(data["y"])),
+            "n_subjects": int(len(subjects)),
+            "n_sensor_valid": int(valid.sum()),
+            "n_sensor_invalid": int((~valid).sum()),
+            "n_features": int(data["X_features"].shape[1]),
+            "n_inner_candidates": len(candidates),
+            "cnn_config": asdict(cnn_config),
+            "trainer_config": asdict(trainer_config),
+            "fold_previews": fold_previews,
+            "notes": ["No model was fitted in dry-run mode.", "A subset of outer subjects is development-only, not the final 22-fold LOSO result."],
+        }
+        (output / "dry_run_validation.json").write_text(json.dumps(preview, indent=2, ensure_ascii=False), encoding="utf-8")
+        return preview
+
+    all_prediction_rows: list[pd.DataFrame] = []
+    fold_metrics: list[dict[str, Any]] = []
+    tune_tables: list[pd.DataFrame] = []
+    event_summaries: list[dict[str, Any]] = []
+    event_rows_all: list[dict[str, Any]] = []
+    predicted_event_rows_all: list[dict[str, Any]] = []
+    activity_rows_all: list[dict[str, Any]] = []
+    activity_rows_branch_all: list[dict[str, Any]] = []
+    pooled_counts = {"tp": 0, "tn": 0, "fp": 0, "fn": 0}
+    per_subject_roc_auc: list[float] = []
+    started = time.time()
+
+    for fold_no, subject in enumerate(selected_subjects, start=1):
+        fold_start = time.time()
+        test_all_idx = np.flatnonzero(data["subject_id"] == subject)
+        test_valid_idx = test_all_idx[data["sensor_valid_mask"][test_all_idx]]
+        test_invalid_idx = test_all_idx[~data["sensor_valid_mask"][test_all_idx]]
+        outer_train_idx = all_valid_indices[data["subject_id"][all_valid_indices] != subject]
+        print(
+            f"\n========== OUTER LOSO {fold_no}/{len(selected_subjects)} | TEST={subject} =========="
+            f"\ntrain valid={len(outer_train_idx)}, test valid={len(test_valid_idx)}, "
+            f"test invalid={len(test_invalid_idx)}",
+            flush=True,
+        )
+
+        best_params, tuning_table = tune_inner_cv(
+            data, outer_train_idx, candidates,
+            trainer_config=trainer_config, cnn_config=cnn_config,
+            device=device, outer_fold_number=fold_no,
+        )
+        tuning_table.insert(0, "held_out_subject", subject)
+        tuning_table.insert(1, "outer_fold", fold_no)
+        tune_tables.append(tuning_table)
+        best_params_path = output / f"outer_{fold_no:02d}_{subject}_inner_tuning.csv"
+        tuning_table.to_csv(best_params_path, index=False, encoding="utf-8-sig")
+        print(f"[Outer {fold_no:02d}] selected parameters: {best_params}", flush=True)
+
+        predictions, scores, p_activity_test, model_meta = fit_outer_model(
+            data, outer_train_idx, test_valid_idx, best_params,
+            trainer_config=trainer_config, cnn_config=cnn_config, device=device,
+            outer_fold_number=fold_no, output_dir=output, subject_name=subject,
+        )
+        y_test = data["y"][test_valid_idx]
+        metrics = binary_metrics(y_test, predictions, scores)
+        hours = monitored_hours(test_valid_idx, data, fallback_step=trainer_config.step_fallback_sec)
+        metrics["false_positives_per_hour"] = metrics["fp"] / hours if hours > 0 else None
+        metrics.update({
+            "outer_fold": fold_no,
+            "held_out_subject": subject,
+            "n_test_all_windows": int(len(test_all_idx)),
+            "n_test_sensor_valid_windows": int(len(test_valid_idx)),
+            "n_test_sensor_invalid_windows": int(len(test_invalid_idx)),
+            "n_test_a2": int(np.sum(data["sensor_quality_class"][test_all_idx] == "A2_SENSOR_FAILURE")),
+            "n_test_a3": int(np.sum(data["sensor_quality_class"][test_all_idx] == "A3_UNCERTAIN")),
+            "n_test_fog_a2": int(np.sum((data["y"][test_all_idx] == 1) & (data["sensor_quality_class"][test_all_idx] == "A2_SENSOR_FAILURE"))),
+            "n_test_fog_a3": int(np.sum((data["y"][test_all_idx] == 1) & (data["sensor_quality_class"][test_all_idx] == "A3_UNCERTAIN"))),
+            "sensor_availability": float(len(test_valid_idx) / len(test_all_idx)) if len(test_all_idx) else None,
+            "sensor_valid_monitoring_hours": hours,
+            "best_params": best_params,
+            "model_metadata": model_meta,
+            "inner_tuning_csv": str(best_params_path),
+            "elapsed_seconds": float(time.time() - fold_start),
+        })
+        fold_metrics.append(metrics)
+        for key in pooled_counts:
+            pooled_counts[key] += int(metrics[key])
+        if metrics["roc_auc"] is not None:
+            per_subject_roc_auc.append(float(metrics["roc_auc"]))
+        activity_metrics = activity_branch_metrics(test_valid_idx, p_activity_test, data)
+        activity_metrics.update({"outer_fold": fold_no, "held_out_subject": subject})
+        activity_rows_branch_all.append(activity_metrics)
+
+        # Every original held-out window gets a row; A2/A3 remain unpredicted and flagged.
+        row_frame = pd.DataFrame({
+            "window_index": data["window_index"][test_all_idx],
+            "subject_id": data["subject_id"][test_all_idx],
+            "recording_id": data["recording_id"][test_all_idx],
+            "segment_id": data["segment_id"][test_all_idx],
+            "window_start_s": data["window_start_s"][test_all_idx],
+            "window_end_s_exclusive": data["window_end_s_exclusive"][test_all_idx],
+            "window_available_time_s": data["window_available_time_s"][test_all_idx],
+            "y_true": data["y"][test_all_idx],
+            "sensor_valid_mask": data["sensor_valid_mask"][test_all_idx],
+            "sensor_quality_class": data["sensor_quality_class"][test_all_idx],
+            "prediction_available": data["sensor_valid_mask"][test_all_idx],
+            "decision_score": np.nan,
+            "y_pred": -1,
+            "activity_eval_mask": data["activity_supervision_mask"][test_all_idx] & data["sensor_valid_mask"][test_all_idx],
+            "activity_true_code": np.where(
+                data["activity_supervision_mask"][test_all_idx] & data["sensor_valid_mask"][test_all_idx],
+                np.argmax(data["activity_target"][test_all_idx], axis=1) + 1,
+                -1,
+            ),
+            "activity_pred_code": -1,
+        })
+        for class_idx in range(7):
+            row_frame[f"activity_prob_{class_idx + 1}"] = np.nan
+        local_valid_mask = data["sensor_valid_mask"][test_all_idx]
+        local_positions = np.flatnonzero(local_valid_mask)
+        if len(local_positions) != len(predictions):
+            raise RuntimeError("Held-out prediction count does not match sensor-valid test windows.")
+        row_frame.loc[local_positions, "decision_score"] = scores
+        row_frame.loc[local_positions, "y_pred"] = predictions
+        row_frame.loc[local_positions, "activity_pred_code"] = np.argmax(p_activity_test, axis=1) + 1
+        for class_idx in range(7):
+            row_frame.loc[local_positions, f"activity_prob_{class_idx + 1}"] = p_activity_test[:, class_idx]
+        row_frame["outer_fold"] = fold_no
+        all_prediction_rows.append(row_frame)
+
+        activity_rows = activity_stratum_metrics(test_valid_idx, predictions, scores, data)
+        for r in activity_rows:
+            r.update({"outer_fold": fold_no, "held_out_subject": subject})
+        activity_rows_all.extend(activity_rows)
+
+        event_summary, event_rows, predicted_event_rows = evaluate_events_for_subject(
+            subject, data, test_all_idx, test_valid_idx, predictions,
+            step_fallback_sec=trainer_config.step_fallback_sec,
+            iou_thresholds=trainer_config.event_iou_thresholds,
+        )
+        event_summary["outer_fold"] = fold_no
+        event_summaries.append(event_summary)
+        event_rows_all.extend(event_rows)
+        predicted_event_rows_all.extend(predicted_event_rows)
+
+        print(
+            f"[Outer {fold_no:02d}] GM={metrics['geometric_mean']} | "
+            f"Sens={metrics['sensitivity']} | Spec={metrics['specificity']} | "
+            f"AUC={metrics['roc_auc']} | episodes clean={event_summary['episodes_clean_sensor']} "
+            f"unassessable={event_summary['episodes_fully_sensor_invalid'] + event_summary['episodes_partially_sensor_invalid']}",
+            flush=True,
+        )
+        (output / "fold_metrics_partial.json").write_text(
+            json.dumps(fold_metrics, indent=2, ensure_ascii=False, default=_json_default), encoding="utf-8"
+        )
+
+    predictions_df = pd.concat(all_prediction_rows, ignore_index=True) if all_prediction_rows else pd.DataFrame()
+    fold_df = pd.DataFrame([{k: v for k, v in item.items() if k != "model_metadata"} for item in fold_metrics])
+    tuning_df = pd.concat(tune_tables, ignore_index=True) if tune_tables else pd.DataFrame()
+    event_df = pd.DataFrame(event_summaries)
+    subject_metric_df = fold_df.copy()
+    activity_df = pd.DataFrame(activity_rows_all)
+    activity_branch_df = pd.DataFrame(activity_rows_branch_all)
+    predictions_df.to_csv(output / "outer_loso_predictions.csv", index=False, encoding="utf-8-sig")
+    fold_df.to_csv(output / "outer_loso_fold_metrics.csv", index=False, encoding="utf-8-sig")
+    tuning_df.to_csv(output / "nested_inner_tuning_all_folds.csv", index=False, encoding="utf-8-sig")
+    event_df.to_csv(output / "outer_loso_event_metrics.csv", index=False, encoding="utf-8-sig")
+    pd.DataFrame(event_rows_all).to_csv(output / "outer_loso_ground_truth_events.csv", index=False, encoding="utf-8-sig")
+    pd.DataFrame(predicted_event_rows_all).to_csv(output / "outer_loso_predicted_events.csv", index=False, encoding="utf-8-sig")
+    subject_metric_df.to_csv(output / "outer_loso_subject_metrics.csv", index=False, encoding="utf-8-sig")
+    activity_df.to_csv(output / "outer_loso_activity_strata_metrics.csv", index=False, encoding="utf-8-sig")
+    activity_branch_df.to_csv(output / "outer_loso_activity_metrics.csv", index=False, encoding="utf-8-sig")
+
+    pooled = pooled_metrics_from_counts(**pooled_counts)
+    total_valid = int(np.sum(data["sensor_valid_mask"]))
+    total_invalid = int(len(data["y"]) - total_valid)
+    macro_sens_values = [x["sensitivity"] for x in fold_metrics if x["sensitivity"] is not None]
+    macro_spec_values = [x["specificity"] for x in fold_metrics if x["specificity"] is not None]
+    macro_gm_values = [x["geometric_mean"] for x in fold_metrics if x["geometric_mean"] is not None]
+    event_clean_total = int(event_df["episodes_clean_sensor"].sum()) if len(event_df) else 0
+    event_unassessable_total = int(
+        event_df["episodes_fully_sensor_invalid"].sum() + event_df["episodes_partially_sensor_invalid"].sum()
+    ) if len(event_df) else 0
+    event_no_overlap_total = int(event_df["episodes_no_window_overlap"].sum()) if len(event_df) else 0
+    event_a3_total = int(event_df["episodes_with_a3_uncertainty"].sum()) if len(event_df) else 0
+    event_matched_total = int(event_df["matched_episodes_overlap_gt_0"].sum()) if len(event_df) else 0
+    event_pred_assessable_total = int(event_df["n_predicted_events_assessable"].sum()) if len(event_df) else 0
+    event_false_total = int(event_df["false_predicted_episodes"].sum()) if len(event_df) else 0
+    event_hours_total = float(event_df["sensor_valid_monitoring_hours"].sum()) if len(event_df) else 0.0
+    event_metrics_summary = {
+        "ground_truth_episodes_total_evaluated_subjects": int(event_df["n_ground_truth_episodes"].sum()) if len(event_df) else 0,
+        "episodes_clean_sensor": event_clean_total,
+        "episodes_unassessable_sensor_invalid": event_unassessable_total,
+        "episodes_no_window_overlap": event_no_overlap_total,
+        "episodes_with_a3_uncertainty": event_a3_total,
+        "matched_clean_episodes_overlap_gt_0": event_matched_total,
+        "assessable_predicted_episodes": event_pred_assessable_total,
+        "episode_sensitivity_overlap_gt_0": event_matched_total / event_clean_total if event_clean_total else None,
+        "episode_precision_overlap_gt_0": event_matched_total / event_pred_assessable_total if event_pred_assessable_total else None,
+        "episode_f1_overlap_gt_0": (
+            2 * event_matched_total / (event_clean_total + event_pred_assessable_total)
+            if event_clean_total + event_pred_assessable_total else None
+        ),
+        "false_predicted_episodes": event_false_total,
+        "sensor_valid_monitoring_hours": event_hours_total,
+        "false_episodes_per_hour": event_false_total / event_hours_total if event_hours_total > 0 else None,
+        "note": "Only clean-sensor episodes enter primary Episode Sensitivity/Precision; A2/A3 or no-overlap episodes are reported separately. One-to-one overlap>0 matching is primary; IoU thresholds are sensitivity analyses.",
+    }
+    for threshold in trainer_config.event_iou_thresholds:
+        matches_col = f"episode_matches_iou_ge_{threshold:g}"
+        matched_iou = int(event_df[matches_col].sum()) if len(event_df) and matches_col in event_df else 0
+        event_metrics_summary[matches_col] = matched_iou
+        event_metrics_summary[f"episode_sensitivity_iou_ge_{threshold:g}"] = (
+            matched_iou / event_clean_total if event_clean_total else None
+        )
+    summary = {
+        "status": "completed",
+        "trainer_version": TRAINER_VERSION,
+        "dataset_version": _scalar_string(data.get("dataset_version", "")),
+        "dataset_path": data["dataset_path"],
+        "dataset_sha256": data["dataset_sha256"],
+        "n_windows_total": int(len(data["y"])),
+        "n_subjects_total": int(len(subjects)),
+        "n_outer_subjects_evaluated": int(len(selected_subjects)),
+        "outer_subjects_evaluated": selected_subjects,
+        "is_full_22_fold_loso": bool(len(selected_subjects) == len(subjects) == 22),
+        "n_features": int(data["X_features"].shape[1]),
+        "n_sensor_valid_windows_total": total_valid,
+        "n_sensor_invalid_windows_total": total_invalid,
+        "n_activity_supervised_sensor_valid": int(np.sum(data["activity_supervision_mask"] & data["sensor_valid_mask"])),
+        "outer_window_metrics_pooled_confusion": pooled,
+        "outer_window_metrics_macro_subject": {
+            "mean_sensitivity_defined_subjects": float(np.mean(macro_sens_values)) if macro_sens_values else None,
+            "mean_specificity_defined_subjects": float(np.mean(macro_spec_values)) if macro_spec_values else None,
+            "mean_geometric_mean_defined_subjects": float(np.mean(macro_gm_values)) if macro_gm_values else None,
+            "mean_subject_roc_auc_both_classes_only": float(np.mean(per_subject_roc_auc)) if per_subject_roc_auc else None,
+            "n_subjects_with_defined_roc_auc": len(per_subject_roc_auc),
+            "n_subjects_with_no_fog_test_windows": int(sum(x["tp"] + x["fn"] == 0 for x in fold_metrics)),
+        },
+        "activity_branch_macro_subject": {
+            "mean_top1_accuracy": float(activity_branch_df["top1_accuracy"].mean()) if len(activity_branch_df) else None,
+            "mean_macro_f1": float(activity_branch_df["macro_f1"].mean()) if len(activity_branch_df) else None,
+            "mean_balanced_accuracy": float(activity_branch_df["balanced_accuracy"].mean()) if len(activity_branch_df) else None,
+            "mean_soft_target_cross_entropy": float(activity_branch_df["soft_target_cross_entropy"].mean()) if len(activity_branch_df) else None,
+            "n_subjects_with_activity_eval": int(activity_branch_df["top1_accuracy"].notna().sum()) if len(activity_branch_df) else 0,
+        },
+        "event_metrics": event_metrics_summary,
+        "cnn_config": asdict(cnn_config),
+        "trainer_config": asdict(trainer_config),
+        "decision_threshold": 0.0,
+        "threshold_policy": "Fixed SVC decision threshold 0.0; no global threshold tuned across incomparable outer-fold decision scores.",
+        "fit_scope_policy": "All learned quantities are fit within the relevant training subject partition; OOF Activity probabilities are generated by subject-disjoint CNN cross-fitting.",
+        "outer_test_policy": "All held-out windows are exported; predictions/primary metrics are generated only for sensor_valid_mask=True. A2/A3 remain unpredicted and are counted as sensor-unavailable.",
+        "activity_ground_truth_policy": "Activity targets are used only for CNN training and descriptive test stratification; SVM receives predicted Activity probabilities only.",
+        "notes": [
+            "Outer-fold raw SVM scores are not pooled for ROC-AUC/AP; ROC-AUC and AP are calculated per subject only when both FOG classes occur.",
+            "Pooled sensitivity/specificity/GM/F1 are computed from the summed held-out confusion counts at fixed threshold 0.0.",
+            "CNN epoch count and architecture are fixed in advance in this trainer version; no held-out subject is used for early stopping.",
+            "CFS uses the same correlation-based merit formula as the existing train_fog.py CFSSelector; only fold-training rows are used in fit.",
+            "Median imputation uses add_indicator=False; missingness-indicator ablation is not part of this baseline version.",
+            "Activity strata use ground-truth activity only for post-hoc evaluation, never as model input.",
+            "False episodes/hour uses nominal sensor-valid decision time = number of valid windows x configured fallback stride (default 1.0 s).",
+            "Offline low-pass preparation is zero-phase; online causal deployment requires a separate signal-processing evaluation.",
+        ],
+        "environment": {
+            "python": sys.version.split()[0],
+            "numpy": np.__version__,
+            "pandas": pd.__version__,
+            "scikit_learn": sklearn.__version__,
+            "torch": torch.__version__,
+            "device": str(device),
+        },
+        "elapsed_seconds": float(time.time() - started),
+    }
+    summary["fold_metrics_file"] = str((output / "outer_loso_fold_metrics.csv").resolve())
+    summary["predictions_file"] = str((output / "outer_loso_predictions.csv").resolve())
+    summary["event_metrics_file"] = str((output / "outer_loso_event_metrics.csv").resolve())
+    summary["activity_metrics_file"] = str((output / "outer_loso_activity_metrics.csv").resolve())
+    summary["models_directory"] = str((output / "models").resolve())
+    (output / "training_summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False, default=_json_default), encoding="utf-8")
+    write_markdown_report(summary, fold_df, event_df, output / "training_report.md")
+    print(f"\nTraining completed: {output.resolve()}", flush=True)
+    print(json.dumps({k: summary[k] for k in ["status", "is_full_22_fold_loso", "outer_window_metrics_pooled_confusion", "outer_window_metrics_macro_subject", "event_metrics"]}, indent=2, ensure_ascii=False, default=_json_default), flush=True)
+    return summary
+
+
+def _json_default(obj: Any) -> Any:
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating,)):
+        return float(obj)
+    if isinstance(obj, (np.bool_,)):
+        return bool(obj)
+    if isinstance(obj, (np.ndarray,)):
+        return obj.tolist()
+    if isinstance(obj, Path):
+        return str(obj)
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+def write_markdown_report(summary: dict[str, Any], folds: pd.DataFrame, events: pd.DataFrame, path: Path) -> None:
+    pooled = summary["outer_window_metrics_pooled_confusion"]
+    macro = summary["outer_window_metrics_macro_subject"]
+    lines = [
+        "# FoG-STAR Hybrid CNN + CFS + SVM-RBF Training Report",
+        "",
+        f"- Trainer: `{summary['trainer_version']}`",
+        f"- Frozen dataset: `{summary['dataset_version']}`",
+        f"- Dataset SHA-256: `{summary['dataset_sha256']}`",
+        f"- Full 22-fold LOSO: `{summary['is_full_22_fold_loso']}`",
+        f"- Subjects evaluated: {summary['n_outer_subjects_evaluated']} / {summary['n_subjects_total']}",
+        "",
+        "## 1. Data availability",
+        "",
+        f"- Total windows: {summary['n_windows_total']}",
+        f"- Sensor-valid windows: {summary['n_sensor_valid_windows_total']}",
+        f"- Sensor-invalid A2/A3 windows: {summary['n_sensor_invalid_windows_total']}",
+        f"- Activity-supervised and sensor-valid windows: {summary['n_activity_supervised_sensor_valid']}",
+        "",
+        "## 2. Window-level held-out metrics",
+        "",
+        "Pooled values below use summed outer-test confusion counts at the fixed SVM threshold 0.0. Raw decision scores are not pooled for AUC/AP.",
+        "",
+        "| Metric | Value |",
+        "|---|---:|",
+    ]
+    for key, label in [
+        ("sensitivity", "Pooled sensitivity"), ("specificity", "Pooled specificity"),
+        ("geometric_mean", "Pooled GM"), ("f1", "Pooled F1"),
+        ("precision_ppv", "Pooled PPV"), ("npv", "Pooled NPV"), ("accuracy", "Pooled accuracy"),
+    ]:
+        value = pooled.get(key)
+        lines.append(f"| {label} | {value:.4f} |" if value is not None else f"| {label} | N/A |")
+    lines.extend([
+        "",
+        f"- Macro subject sensitivity (defined subjects): {macro['mean_sensitivity_defined_subjects']}",
+        f"- Macro subject specificity: {macro['mean_specificity_defined_subjects']}",
+        f"- Macro subject GM (defined subjects): {macro['mean_geometric_mean_defined_subjects']}",
+        f"- Mean per-subject ROC-AUC (both classes only): {macro['mean_subject_roc_auc_both_classes_only']}",
+        f"- Subjects with no FOG test windows: {macro['n_subjects_with_no_fog_test_windows']}",
+        "",
+        "## 3. Activity CNN branch (primary-supervised test windows)",
+        "",
+        f"- Mean subject top-1 accuracy: {summary['activity_branch_macro_subject']['mean_top1_accuracy']}",
+        f"- Mean subject macro-F1: {summary['activity_branch_macro_subject']['mean_macro_f1']}",
+        f"- Mean subject balanced accuracy: {summary['activity_branch_macro_subject']['mean_balanced_accuracy']}",
+        f"- Mean soft-target cross-entropy: {summary['activity_branch_macro_subject']['mean_soft_target_cross_entropy']}",
+        "",
+        "## 4. Event-level sensor availability",
+        "",
+        f"- Ground-truth episodes in evaluated subjects: {summary['event_metrics']['ground_truth_episodes_total_evaluated_subjects']}",
+        f"- Clean-sensor episodes: {summary['event_metrics']['episodes_clean_sensor']}",
+        f"- Unassessable due to sensor invalidity: {summary['event_metrics']['episodes_unassessable_sensor_invalid']}",
+        f"- Episode sensitivity (one-to-one overlap>0): {summary['event_metrics']['episode_sensitivity_overlap_gt_0']}",
+        f"- Episode precision (one-to-one overlap>0): {summary['event_metrics']['episode_precision_overlap_gt_0']}",
+        f"- False predicted episodes/hour: {summary['event_metrics']['false_episodes_per_hour']}",
+        "",
+        "## 5. Per-subject outer folds",
+        "",
+        "| Subject | N valid | Sensitivity | Specificity | GM | ROC-AUC | FP/hour |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ])
+    for _, row in folds.iterrows():
+        def fmt(v: Any) -> str:
+            return "N/A" if pd.isna(v) else f"{float(v):.4f}"
+        lines.append(
+            f"| {row.get('held_out_subject')} | {int(row.get('n_test_sensor_valid_windows', 0))} | "
+            f"{fmt(row.get('sensitivity'))} | {fmt(row.get('specificity'))} | "
+            f"{fmt(row.get('geometric_mean'))} | {fmt(row.get('roc_auc'))} | {fmt(row.get('false_positives_per_hour'))} |"
+        )
+    lines.extend([
+        "",
+        "## 6. Event metrics by held-out subject",
+        "",
+        "| Subject | Clean GT episodes | Fully invalid | Partial invalid | Episode sensitivity (overlap>0) | Episode precision | False episodes/hour | Median delay (s) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+    ])
+    for _, row in events.iterrows():
+        def fmt2(v: Any) -> str:
+            return "N/A" if pd.isna(v) else f"{float(v):.4f}"
+        lines.append(
+            f"| {row.get('subject_id')} | {int(row.get('episodes_clean_sensor', 0))} | "
+            f"{int(row.get('episodes_fully_sensor_invalid', 0))} | {int(row.get('episodes_partially_sensor_invalid', 0))} | "
+            f"{fmt2(row.get('episode_sensitivity_overlap_gt_0'))} | {fmt2(row.get('episode_precision_overlap_gt_0'))} | "
+            f"{fmt2(row.get('false_episodes_per_hour'))} | {fmt2(row.get('median_detection_delay_s'))} |"
+        )
+    lines.extend([
+        "",
+        "## 7. Leakage controls and interpretation",
+        "",
+        "- Outer-test subjects are excluded from all feature/model fitting.",
+        "- CNN OOF probabilities for SVM meta-training are created with subject-disjoint cross-fitting.",
+        "- CNN loss uses only `activity_supervision_mask & sensor_valid_mask` windows.",
+        "- Median imputer, scaler and CFS are refit in each inner-training fold and the outer-training fold only.",
+        "- Ground-truth Activity is not supplied to SVM; it is used only for CNN labels and post-hoc stratification.",
+        "- A2/A3 windows are preserved in output but receive no model prediction and do not enter fitting.",
+        "- This is an offline evaluation; real-time causal filtering/latency requires separate validation.",
+        "",
+    ])
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Nested subject-wise LOSO trainer: 1D-CNN Activity + 944 handcrafted features + CFS + Weighted SVM-RBF."
+    )
+    parser.add_argument("--dataset", required=True, help="Frozen NPZ v1.0.2 created by freeze_sensor_quality_dataset.py")
+    parser.add_argument("--expected-sha256", default=CANONICAL_FROZEN_SHA256, help="Expected SHA-256 of the frozen v1.0.2 artifact; use empty string to disable strict hash check")
+    parser.add_argument("--output", default="reports/train_fog_hybrid_v0_1_0", help="Output directory")
+    parser.add_argument("--inner-folds", type=int, default=3)
+    parser.add_argument("--oof-cnn-folds", type=int, default=3)
+    parser.add_argument("--cnn-epochs", type=int, default=25)
+    parser.add_argument("--cnn-batch-size", type=int, default=128)
+    parser.add_argument("--cnn-learning-rate", type=float, default=1e-3)
+    parser.add_argument("--cnn-weight-decay", type=float, default=1e-4)
+    parser.add_argument("--cnn-dropout", type=float, default=0.25)
+    parser.add_argument("--device", default="auto", help="auto, cpu, cuda or cuda:0")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--c-grid", default="0.1,1,10")
+    parser.add_argument("--gamma-grid", default="scale,auto")
+    parser.add_argument("--class-weight-grid", default="balanced", help="default balanced (weighted SVM); add none only as an explicit ablation")
+    parser.add_argument("--alpha-grid", default="0,0.5,1")
+    parser.add_argument("--k-grid", default="35,45,55")
+    parser.add_argument("--custom-fog-weight-ratio", type=float, default=1.0)
+    parser.add_argument("--svm-cache-size-mb", type=float, default=1024.0)
+    parser.add_argument("--step-fallback-sec", type=float, default=1.0)
+    parser.add_argument("--outer-subjects", default=None, help="Comma-separated subjects for DEVELOPMENT runs only; omit for full LOSO")
+    parser.add_argument("--dry-run", action="store_true", help="Validate frozen NPZ and outer splits without fitting models")
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    if args.inner_folds < 2 or args.oof_cnn_folds < 2:
+        raise SystemExit("--inner-folds và --oof-cnn-folds phải >=2.")
+    if args.cnn_epochs < 1 or args.cnn_batch_size < 2 or args.cnn_learning_rate <= 0:
+        raise SystemExit("CNN epochs/batch-size/learning-rate không hợp lệ.")
+    if args.svm_cache_size_mb <= 0 or args.step_fallback_sec <= 0:
+        raise SystemExit("SVM cache và step fallback phải >0.")
+
+    data = load_frozen_dataset(
+        args.dataset,
+        expected_sha256=(args.expected_sha256 or None),
+        require_canonical_shape=True,
+    )
+    trainer_cfg = TrainerConfig(
+        inner_folds=args.inner_folds,
+        oof_cnn_folds=args.oof_cnn_folds,
+        seed=args.seed,
+        c_grid=parse_float_grid(args.c_grid, name="c-grid"),
+        gamma_grid=parse_gamma_grid(args.gamma_grid),
+        class_weight_grid=parse_class_weight_grid(args.class_weight_grid),
+        alpha_grid=parse_float_grid(args.alpha_grid, name="alpha-grid"),
+        k_grid=tuple(int(float(x.strip())) for x in args.k_grid.split(",") if x.strip()),
+        custom_fog_weight_ratio=args.custom_fog_weight_ratio,
+        svm_cache_size_mb=args.svm_cache_size_mb,
+        step_fallback_sec=args.step_fallback_sec,
+    )
+    cnn_cfg = CNNConfig(
+        epochs=args.cnn_epochs,
+        batch_size=args.cnn_batch_size,
+        learning_rate=args.cnn_learning_rate,
+        weight_decay=args.cnn_weight_decay,
+        dropout=args.cnn_dropout,
+        seed=args.seed,
+        device=args.device,
+    )
+    device = resolve_device(args.device)
+    outer_subjects = [x.strip() for x in args.outer_subjects.split(",") if x.strip()] if args.outer_subjects else None
+    result = run_training(
+        data, args.output,
+        trainer_config=trainer_cfg,
+        cnn_config=cnn_cfg,
+        device=device,
+        outer_subjects=outer_subjects,
+        dry_run=args.dry_run,
+    )
+    print(json.dumps(result if args.dry_run else {
+        "status": result["status"],
+        "is_full_22_fold_loso": result["is_full_22_fold_loso"],
+        "summary": str((Path(args.output) / "training_summary.json").resolve()),
+        "report": str((Path(args.output) / "training_report.md").resolve()),
+    }, indent=2, ensure_ascii=False, default=_json_default))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
