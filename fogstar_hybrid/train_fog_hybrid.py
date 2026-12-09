@@ -3,7 +3,7 @@
 
 Input: immutable frozen dataset produced by freeze_sensor_quality_dataset.py.
 
-Protocol implemented in v0.1.0:
+Protocol implemented in v0.1.1:
 - Outer evaluation: leave one subject out (LOSO).
 - Inner tuning: StratifiedGroupKFold by subject.
 - Activity branch: 1D-CNN trained only on sensor-valid windows with primary
@@ -63,7 +63,7 @@ from sklearn.svm import SVC
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-TRAINER_VERSION = "fogstar-hybrid-trainer-0.1.0"
+TRAINER_VERSION = "fogstar-hybrid-trainer-0.1.1"
 SUPPORTED_DATASET_VERSION = "fogstar-sensor-quality-dataset-v1.0.2"
 CANONICAL_FROZEN_SHA256 = "0635ac587226ec90f73aa9c996796231d8b6fd299e40a0ac686dd24c4f415020"
 ACTIVITY_NAMES = [
@@ -1310,7 +1310,7 @@ def tune_inner_cv(
             model = SVC(
                 kernel="rbf", C=float(params["C"]), gamma=params["gamma"],
                 class_weight=resolve_class_weight(str(params["class_weight"]), trainer_config.custom_fog_weight_ratio),
-                probability=False, cache_size=trainer_config.svm_cache_size_mb,
+                cache_size=trainer_config.svm_cache_size_mb,
             )
             model.fit(x_train_fusion, data["y"][inner_train_idx])
             score = model.decision_function(x_val_fusion)
@@ -1390,7 +1390,7 @@ def fit_outer_model(
     svm = SVC(
         kernel="rbf", C=float(params["C"]), gamma=params["gamma"],
         class_weight=resolve_class_weight(str(params["class_weight"]), trainer_config.custom_fog_weight_ratio),
-        probability=False, cache_size=trainer_config.svm_cache_size_mb,
+                cache_size=trainer_config.svm_cache_size_mb,
     )
     svm.fit(x_train, data["y"][outer_train_idx])
     if len(outer_test_valid_idx):
@@ -1963,7 +1963,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--dataset", required=True, help="Frozen NPZ v1.0.2 created by freeze_sensor_quality_dataset.py")
     parser.add_argument("--expected-sha256", default=CANONICAL_FROZEN_SHA256, help="Expected SHA-256 of the frozen v1.0.2 artifact; use empty string to disable strict hash check")
-    parser.add_argument("--output", default="reports/train_fog_hybrid_v0_1_0", help="Output directory")
+    parser.add_argument("--output", default="reports/train_fog_hybrid_v0_1_1", help="Output directory")
     parser.add_argument("--inner-folds", type=int, default=3)
     parser.add_argument("--oof-cnn-folds", type=int, default=3)
     parser.add_argument("--cnn-epochs", type=int, default=25)

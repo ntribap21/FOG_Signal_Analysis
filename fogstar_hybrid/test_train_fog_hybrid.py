@@ -284,3 +284,10 @@ def test_small_nested_loso_integration(tmp_path):
     assert len(invalid) == 2
     assert (invalid["y_pred"] == -1).all()
     assert (~invalid["prediction_available"]).all()
+
+
+def test_svc_probability_argument_is_not_explicitly_set():
+    # In scikit-learn >=1.9, even probability=False is deprecated.
+    # Omitting the argument preserves the no-probability/decision_function path.
+    source = Path(trainer.__file__).read_text(encoding="utf-8")
+    assert not __import__("re").search(r"\bprobability\s*=", source)
