@@ -117,6 +117,93 @@ def _safe_float(v):
         return None
 
 
+def _load_hybrid_run(name, parent, root, summary, read_json, read_bytes, path, archive):
+    pooled = summary.get('outer_window_metrics_pooled_confusion') or {}
+    if not all(k in pooled for k in ('tp', 'tn', 'fp', 'fn')):
+        raise ValueError(f'{name}: thiếu số liệu tp / fp / fn / tn.')
+    counts = {'TP': int(pooled['tp']), 'TN': int(pooled['tn']), 'FP': int(pooled['fp']), 'FN': int(pooled['fn'])}
+    values = metrics(counts)
+    warnings = []
+    if summary.get('status', 'completed') != 'completed':
+        warnings.append('Kết quả train chưa hoàn tất.')
+    t_cfg = summary.get('trainer_config') or {}
+    c_cfg = summary.get('cnn_config') or {}
+    settings = {
+        'model_type': 'hybrid_cnn_svm',
+        'model_name': f"FoG-STAR Hybrid ({summary.get('trainer_version', '0.1.1')})",
+        'evaluation': 'loso',
+        'trainer_version': summary.get('trainer_version'),
+        'cfs': True,
+        **t_cfg,
+        **{f'cnn_{k}': v for k, v in c_cfg.items()},
+    }
+    config = {
+        'dataset_version': summary.get('dataset_version'),
+        'dataset_sha256': summary.get('dataset_sha256'),
+        'n_features': summary.get('n_features'),
+        'n_sensor_valid_windows': summary.get('n_sensor_valid_windows_total'),
+    }
+    title = PurePosixPath(parent).name if root else path.stem
+
+    inner_best = {}
+    try:
+        raw_tune = read_bytes(root + 'nested_inner_tuning_all_folds.csv').decode('utf-8-sig')
+        for r in csv.DictReader(io.StringIO(raw_tune)):
+            subj = str(r.get('held_out_subject', '')).strip()
+            if subj and subj not in inner_best:
+                inner_best[subj] = (_safe_float(r.get('mean_inner_fold_gm')), _safe_float(r.get('inner_oof_gm_from_counts')))
+    except Exception:
+        pass
+
+    fold_infos, feat_names = [], []
+    try:
+        raw_folds = read_bytes(root + 'outer_loso_fold_metrics.csv').decode('utf-8-sig')
+        for r in csv.DictReader(io.StringIO(raw_folds)):
+            fold_no = int(float(r.get('outer_fold', 0) or 0))
+            subj = str(r.get('held_out_subject', '')).strip()
+            fold_dir = f'fold_{fold_no:02d}_{subj}' if fold_no else subj
+            sens, spec = _safe_float(r.get('sensitivity')), _safe_float(r.get('specificity'))
+            gm_val = _safe_float(r.get('geometric_mean'))
+            if gm_val is None and sens is not None and spec is not None:
+                gm_val = math.sqrt(sens * spec)
+            bacc = (sens + spec) / 2.0 if (sens is not None and spec is not None) else None
+            sel_params = {}
+            params_raw = str(r.get('best_params', '')).strip()
+            if params_raw:
+                try:
+                    sel_params = ast.literal_eval(params_raw)
+                except Exception:
+                    sel_params = {}
+            k_val = int(sel_params.get('k', 0) or 0)
+            cfs_features = []
+            if archive is None:
+                jb_path = (path / root / 'models' / f'outer_{fold_no:02d}_{subj}.joblib') if root else (path / 'models' / f'outer_{fold_no:02d}_{subj}.joblib')
+                if jb_path.is_file():
+                    try:
+                        import joblib
+                        bundle = joblib.load(jb_path)
+                        cfs_features = list(bundle.get('selected_feature_names', []))
+                        if not feat_names and 'imputer' in bundle and hasattr(bundle['imputer'], 'feature_names_in_'):
+                            feat_names = list(bundle['imputer'].feature_names_in_)
+                    except Exception:
+                        pass
+            in_mean, in_pool = inner_best.get(subj, (None, None))
+            fold_infos.append(FoldInfo(
+                fold_name=fold_dir, subject=subj, sensitivity=sens, specificity=spec,
+                geometric_mean=gm_val, balanced_accuracy=bacc,
+                fog_f1=_safe_float(r.get('f1')), ppv=_safe_float(r.get('precision_ppv')),
+                roc_auc=_safe_float(r.get('roc_auc')), c_val=_safe_float(sel_params.get('C')),
+                gamma_val=sel_params.get('gamma'), threshold=0.0,
+                inner_gm_fold_mean=in_mean, inner_gm_pooled=in_pool,
+                cfs_enabled=(0 < k_val < int(summary.get('n_features', 944) or 944)),
+                cfs_features=cfs_features,
+            ))
+    except Exception as exc:
+        warnings.append(f'Không đọc được outer_loso_fold_metrics.csv: {exc}')
+
+    return Run(title, str(path.resolve()), root, values, settings, config, warnings, [], fold_infos, feat_names)
+
+
 def load_runs(path):
     path = Path(path)
     archive = None
@@ -150,18 +237,21 @@ def load_runs(path):
                 raw = (path / name).read_bytes()
             return json.loads(raw.decode('utf-8-sig'))
 
-        summaries = [n for n in names if PurePosixPath(n).name == 'loso_summary.json']
+        summaries = [n for n in names if PurePosixPath(n).name in ('loso_summary.json', 'training_summary.json')]
         if not summaries:
             summaries = [n for n in names if PurePosixPath(n).name == 'metrics.json'
                          and not any(p.startswith('fold_') for p in PurePosixPath(n).parts[:-1])]
         if not summaries:
-            raise ValueError('Không tìm thấy loso_summary.json hoặc metrics.json ở gốc kết quả.')
+            raise ValueError('Không tìm thấy loso_summary.json, training_summary.json hoặc metrics.json ở gốc kết quả.')
 
         runs = []
         for name in sorted(summaries):
             parent = str(PurePosixPath(name).parent)
             root = '' if parent == '.' else parent + '/'
             summary = read_json(name)
+            if PurePosixPath(name).name == 'training_summary.json':
+                runs.append(_load_hybrid_run(name, parent, root, summary, read_json, read_bytes, path, archive))
+                continue
             saved = summary.get('pooled_metrics', summary)
             counts = saved.get('confusion_counts')
             if counts is None:
