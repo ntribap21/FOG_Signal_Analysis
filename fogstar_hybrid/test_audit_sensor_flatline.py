@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from pathlib import Path
 import numpy as np
@@ -42,14 +42,12 @@ def test_flatline_audit_separates_a0_a3_review_and_a2_failure():
         "AnkleR_Gyro_Lateral": rng.normal(0.0, 15.0, n),
     }
 
-    # 1. Bilateral motion -> A0_NORMAL
     res_a0 = asf.classify_sensor_window(
         _make_recording(base_values, n), np.arange(n, dtype=int), min_constant_samples=30
     )
     assert res_a0["sensor_status"] == "A0_NORMAL"
     assert res_a0["sensor_usable_primary"] is True
 
-    # 2. Unilateral stillness while contralateral moves -> ambiguous -> A3_REVIEW (unresolved)
     vals_a3 = {k: v.copy() for k, v in base_values.items()}
     vals_a3["AnkleL_Acc_Forward"][:] = 0.0
     vals_a3["AnkleL_Acc_Vertical"][:] = 1.0
@@ -64,7 +62,6 @@ def test_flatline_audit_separates_a0_a3_review_and_a2_failure():
     assert res_a3["sensor_status_resolved"] is False
     assert res_a3["sensor_usable_primary"] is None
 
-    # 3. Zero-filled accelerometer triad on one side -> confirmed hardware failure -> A2_SENSOR_FAILURE
     vals_a2 = {k: v.copy() for k, v in base_values.items()}
     vals_a2["AnkleR_Acc_Forward"][:] = 0.0
     vals_a2["AnkleR_Acc_Vertical"][:] = 0.0
