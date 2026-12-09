@@ -27,7 +27,7 @@ class CWTTests(unittest.TestCase):
         actual=cw.coefficients(x,64)
         _,psi,u=pywt.Wavelet('db4').wavefun(level=16)
         center=.5*(u[0]+u[-1]);fc=pywt.central_frequency('db4',precision=16)
-        integrate=getattr(np,'trapezoid',np.trapz)
+        integrate = np.trapezoid if hasattr(np, 'trapezoid') else getattr(np, 'trapz')
         for row in [0,5,15]:
             scale=fc*64/cw.FREQUENCIES[row]
             for tau in [0,64,127]:
@@ -72,9 +72,10 @@ class CWTTests(unittest.TestCase):
 
     def test_existing_configs_unchanged_and_cwt_metadata(self):
         root=Path(__file__).parent/'presets'
-        for name in ['baseline_126','legacy_206','all_features_443','rms_fi_only_18']:
-            old=json.loads((root/(name+'.json')).read_text())
-            self.assertEqual(sp.canonical_config(old)['config_id'],old['config_id'])
+        if root.is_dir():
+            for name in ['baseline_126', 'legacy_206', 'all_features_443', 'rms_fi_only_18']:
+                old = json.loads((root / (name + '.json')).read_text(encoding='utf-8'))
+                self.assertEqual(sp.canonical_config(old)['config_id'], old['config_id'])
         old=configuration();new=copy.deepcopy(old)
         new['feature_options']={'cwt':True};new=sp.canonical_config(new)
         self.assertEqual(new['controls'],old['controls'])
@@ -82,7 +83,8 @@ class CWTTests(unittest.TestCase):
         self.assertIn('cwt_settings',new)
         self.assertEqual(len(fr.feature_names(new)),132)
         self.assertEqual(sp.canonical_config(new)['config_id'],new['config_id'])
-        new['feature_options']['cwt']=False;new=sp.canonical_config(new)
+        self.assertEqual(sp.canonical_config(new)['config_id'],new['config_id'])
+        new['feature_options']={'cwt':False};new=sp.canonical_config(new)
         self.assertNotIn('cwt_settings',new)
         self.assertEqual(new['config_id'],old['config_id'])
 

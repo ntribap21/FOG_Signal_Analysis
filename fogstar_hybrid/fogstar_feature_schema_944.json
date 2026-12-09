@@ -1,6 +1,6 @@
 {
   "schema_name": "FoG-STAR bilateral ankle 944 v1",
-  "extractor_version": "fogstar-feature-extractor-0.2.0",
+  "extractor_version": "fogstar-feature-extractor-0.3.0",
   "feature_count": 944,
   "channel_count": 12,
   "axis_features_per_channel": 68,

@@ -174,7 +174,14 @@ def feature_definition_rows(names: list[str]) -> list[dict[str, str]]:
                 group = "Axis statistical/spectral feature"
 
         unit = sensor_units.get(sensor, "derived / dimensionless")
-        if feature in {"Variance", "Total_Power", "Loco_Power", "Freeze_Power"}:
+        if feature.startswith("Wavelet_"):
+            if feature.endswith("_Relative_Energy") or feature == "Wavelet_D3_D4_Energy_Ratio":
+                unit = "dimensionless"
+            elif feature.endswith("_Energy"):
+                unit = f"{unit}^2"
+            elif feature.endswith("_Entropy"):
+                unit = "bits (dimensionless)"
+        elif feature in {"Variance", "Total_Power", "Loco_Power", "Freeze_Power"}:
             unit = f"{unit}^2 (or PSD-integrated equivalent)"
         elif feature in {"Dominant_Frequency", "Spectral_Centroid", "Spectral_Spread", "Freq_Std_Low", "Freq_Std_High", "Peak_Freq_Locomotor", "Peak_Freq_Freeze"}:
             unit = "Hz"
