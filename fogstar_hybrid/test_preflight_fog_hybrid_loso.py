@@ -25,6 +25,8 @@ def test_nested_split_preflight_checks_all_requested_outer_subjects(tmp_path):
         cfg_kwargs["threshold_grid"] = (0.0,)
     if "median_filter_grid" in available_fields:
         cfg_kwargs["median_filter_grid"] = (1,)
+    if "calibration_mode" in available_fields:
+        cfg_kwargs["calibration_mode"] = "norm_margin"
 
     result = validate_nested_split_plan(
         data,
@@ -39,6 +41,7 @@ def test_nested_split_preflight_checks_all_requested_outer_subjects(tmp_path):
     assert result["n_outer_activity_oof_splits_total"] == 4
     assert result["expected_activity_cnn_fits"] == 2 * (2 * (2 + 1) + 2 + 1)
     assert result["expected_outer_final_svm_fits"] == 2
+    assert result["n_candidates_per_inner_fold"] == 1
     inner_svm_keys = [
         k for k in result
         if k.startswith("expected_") and "svm" in k and "outer_final" not in k

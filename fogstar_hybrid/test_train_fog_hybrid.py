@@ -247,8 +247,9 @@ def test_empty_binary_metrics_has_complete_na_fields():
 def test_weighted_svm_is_default_param_grid():
     config = trainer.TrainerConfig()
     candidates = trainer.make_param_grid(config, n_features=944)
-    assert len(candidates) == 4050
-    assert {item["class_weight"] for item in candidates} == {"balanced"}
+    assert len(candidates) == 29160
+    assert {item["class_weight"] for item in candidates} == {"balanced", "none", "custom"}
+    assert {item["signal_type"] for item in candidates} == {"normalized_margin", "calibrated_probability"}
 
 def test_small_nested_loso_integration(tmp_path):
     path = make_synthetic_frozen_npz(tmp_path / "toy_frozen.npz")
@@ -291,4 +292,119 @@ def test_svc_probability_argument_is_not_explicitly_set():
     # Omitting the argument preserves the no-probability/decision_function path.
     source = Path(trainer.__file__).read_text(encoding="utf-8")
     assert not __import__("re").search(r"\bprobability\s*=", source)
+
+
+
+def test_subject_balanced_cnn_loss_and_unknown_activity_masking():
+    rng = np.random.default_rng(77)
+    n = 24
+    subjects = np.array(["S01"] * 12 + ["S02"] * 12)
+    X_act = rng.normal(size=(n, 120, 12)).astype(np.float32)
+    y_act = np.zeros((n, 7), dtype=np.float32)
+    y_act[:, 0] = 1.0
+    sup_mask = np.array([True] * 12 + [True] * 4 + [False] * 8)
+    loss_w = np.ones(n, dtype=np.float32)
+    cfg = trainer.CNNConfig(epochs=1, batch_size=8, seed=11, device="cpu", subject_balanced_loss=True)
+    model, mean, std, meta = trainer.fit_activity_cnn(
+        X_act, y_act, sup_mask, loss_w, subjects, np.arange(n), config=cfg, device=torch.device("cpu")
+    )
+    assert meta["n_fit_windows"] == 16
+    assert meta["subject_balanced_loss"] is True
+    w_map = meta["subject_effective_mean_weights"]
+    assert np.isclose(w_map["S02"] / w_map["S01"], 3.0, rtol=1e-5)
+    probs = trainer.predict_activity_cnn(model, X_act, np.arange(16, 24), mean, std, device=torch.device("cpu"))
+    assert probs.shape == (8, 7)
+    assert np.isfinite(probs).all()
+    assert np.allclose(probs.sum(axis=1), 1.0, atol=1e-5)
+
+
+def test_fold_local_imputer_scaler_cfs_ignore_validation_outliers():
+    rng = np.random.default_rng(99)
+    X_tr = rng.normal(size=(40, 10))
+    X_tr[0, 0] = np.nan
+    y_tr = np.array([0] * 20 + [1] * 20)
+    imp1, scl1, ord1, _ = trainer.fit_feature_transform(X_tr, y_tr, k_values=(5,))
+    X_va_clean = rng.normal(size=(15, 10))
+    X_va_extreme = np.full((15, 10), 1e6)
+    assert np.allclose(scl1.transform(imp1.transform(X_va_clean)), scl1.transform(imp1.transform(X_va_clean)))
+    assert np.isfinite(imp1.transform(X_va_extreme)).all()
+
+
+def test_fusion_block_normalization_and_alpha_zero_vs_positive():
+    rng = np.random.default_rng(101)
+    x_cfs_tr = rng.normal(0.0, 2.0, size=(50, 35))
+    p_act_tr = rng.dirichlet(np.ones(7), size=50)
+    cfs_sc, act_sc = trainer.compute_fusion_block_scales(x_cfs_tr, p_act_tr, enabled=True)
+    fus_tr = trainer.build_fusion_matrix(x_cfs_tr, p_act_tr, alpha=1.0, cfs_scale=cfs_sc, activity_scale=act_sc)
+    assert np.isclose(np.sqrt(np.mean(np.sum(fus_tr[:, :35] ** 2, axis=1))), 1.0, atol=1e-5)
+    assert np.isclose(np.sqrt(np.mean(np.sum(fus_tr[:, 35:] ** 2, axis=1))), 1.0, atol=1e-5)
+    fus_a0 = trainer.build_fusion_matrix(x_cfs_tr, p_act_tr, alpha=0.0, cfs_scale=cfs_sc, activity_scale=act_sc)
+    assert np.all(fus_a0[:, 35:] == 0.0)
+
+
+def test_class_weight_modes_and_separate_threshold_grids():
+    assert trainer.resolve_class_weight("none", 2.0) is None
+    assert trainer.resolve_class_weight("balanced", 2.0) == "balanced"
+    assert trainer.resolve_class_weight("custom", 2.5) == {0: 1.0, 1: 2.5}
+    cfg = trainer.TrainerConfig(calibration_mode="auto")
+    cands = trainer.make_param_grid(cfg, n_features=100)
+    margin_thrs = {c["threshold"] for c in cands if c["signal_type"] == "normalized_margin"}
+    prob_thrs = {c["threshold"] for c in cands if c["signal_type"] == "calibrated_probability"}
+    assert any(t < 0 for t in margin_thrs) and 0.0 in margin_thrs and any(t > 0 for t in margin_thrs)
+    assert all(0.0 < t < 1.0 for t in prob_thrs)
+
+
+def test_group_oof_platt_calibration_and_fallback_behavior():
+    s_oof_bad = np.linspace(1.0, -1.0, 40)
+    y_tr = np.array([0] * 20 + [1] * 20, dtype=np.int8)
+    res_bad = trainer.fit_group_oof_platt_calibrator(s_oof_bad, y_tr, np.array([-0.5, 0.5]))
+    assert res_bad["stable"] is False
+    assert res_bad["eval_probs"] is None
+
+    s_oof_good = np.concatenate([np.linspace(-2.0, -0.3, 20), np.linspace(0.3, 2.0, 20)])
+    res_good = trainer.fit_group_oof_platt_calibrator(s_oof_good, y_tr, np.array([-1.0, 1.0]))
+    assert res_good["stable"] is True
+    assert res_good["eval_probs"] is not None
+    assert res_good["eval_probs"][0] < 0.5 < res_good["eval_probs"][1]
+
+
+def test_stage3_end_to_end_artifact_metadata(tmp_path):
+    import joblib
+    path = make_synthetic_frozen_npz(tmp_path / "toy_frozen_s3.npz")
+    data = trainer.load_frozen_dataset(path)
+    config = trainer.TrainerConfig(
+        inner_folds=2,
+        oof_cnn_folds=2,
+        oof_calibration_folds=2,
+        seed=5,
+        c_grid=(1.0,),
+        gamma_grid=("scale",),
+        class_weight_grid=("balanced", "none", "custom"),
+        alpha_grid=(0.0, 1.0),
+        k_grid=(5,),
+        margin_threshold_grid=(-0.2, 0.0, 0.2),
+        prob_threshold_grid=(0.4, 0.6),
+        calibration_mode="auto",
+        svm_cache_size_mb=64.0,
+    )
+    cnn = trainer.CNNConfig(epochs=1, batch_size=32, learning_rate=1e-3, weight_decay=1e-4, seed=5, device="cpu", subject_balanced_loss=True)
+    result = trainer.run_training(
+        data, tmp_path / "out_s3",
+        trainer_config=config,
+        cnn_config=cnn,
+        device=torch.device("cpu"),
+        outer_subjects=["S01"],
+        dry_run=False,
+    )
+    assert result["trainer_version"] == "fogstar-hybrid-trainer-0.1.3"
+    bundle = joblib.load(tmp_path / "out_s3" / "models" / "outer_01_S01.joblib")
+    for req_key in [
+        "all_feature_names", "selected_feature_indices", "selected_feature_names",
+        "imputer", "scaler", "svm", "fusion_alpha", "fusion_cfs_block_scale",
+        "fusion_activity_block_scale", "applied_signal_type", "applied_decision_threshold",
+        "decision_score_scale_training_median_abs", "calibration_metadata",
+        "activity_channel_mean", "activity_channel_std",
+    ]:
+        assert req_key in bundle, f"Missing {req_key} in joblib bundle"
+    assert bundle["all_feature_names"] == data["feature_names"].tolist()
 

@@ -52,6 +52,7 @@ import torch
 from scipy.optimize import linear_sum_assignment
 from scipy.ndimage import median_filter as scipy_median_filter
 from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
@@ -68,7 +69,7 @@ from sklearn.svm import SVC
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-TRAINER_VERSION = "fogstar-hybrid-trainer-0.1.2"
+TRAINER_VERSION = "fogstar-hybrid-trainer-0.1.3"
 SUPPORTED_DATASET_VERSION = "fogstar-sensor-quality-dataset-v1.0.2"
 SUPPORTED_DATASET_VERSION_3POS = "fogstar-sensor-quality-dataset-3pos-v2.0.0"
 CANONICAL_FROZEN_SHA256 = "0635ac587226ec90f73aa9c996796231d8b6fd299e40a0ac686dd24c4f415020"
@@ -102,6 +103,7 @@ class CNNConfig:
     dropout: float = 0.25
     seed: int = 42
     device: str = "auto"
+    subject_balanced_loss: bool = True
 
 
 @dataclass(frozen=True)
@@ -109,21 +111,22 @@ class TrainerConfig:
     inner_folds: int = 3
     oof_cnn_folds: int = 3
     seed: int = 42
-    # Wider C search is intentional: the v0.1.1 balanced runs selected the
-    # lower boundary C=0.1 in all 22 folds.
     c_grid: tuple[float, ...] = (0.001, 0.01, 0.1, 1.0, 10.0, 100.0)
     gamma_grid: tuple[str | float, ...] = ("scale", "auto", 0.001, 0.01, 0.1)
-    class_weight_grid: tuple[str, ...] = ("balanced",)
+    class_weight_grid: tuple[str, ...] = ("balanced", "none", "custom")
     alpha_grid: tuple[float, ...] = (0.0, 0.5, 1.0)
     k_grid: tuple[int, ...] = (35, 45, 55)
-    # Thresholds are applied to normalized SVC margins (not probabilities).
-    threshold_grid: tuple[float, ...] = (-1.0, -0.5, 0.0, 0.5, 1.0)
-    # Odd sizes only; 1 means no temporal filtering.
+    margin_threshold_grid: tuple[float, ...] = (-0.5, -0.25, -0.15, 0.0, 0.15, 0.25, 0.5)
+    prob_threshold_grid: tuple[float, ...] = (0.3, 0.4, 0.5, 0.6, 0.7)
+    threshold_grid: tuple[float, ...] | None = None
     median_filter_grid: tuple[int, ...] = (1, 3, 5)
-    custom_fog_weight_ratio: float = 1.0
+    custom_fog_weight_ratio: float = 2.0
     svm_cache_size_mb: float = 1024.0
     step_fallback_sec: float = 1.0
     event_iou_thresholds: tuple[float, ...] = (0.1, 0.25, 0.5)
+    normalize_fusion_blocks: bool = True
+    calibration_mode: str = "auto"
+    oof_calibration_folds: int = 3
 
 
 class ActivityCNN(nn.Module):
@@ -588,9 +591,23 @@ def fit_activity_cnn(
 
     x_train = ((X_activity[fit_indices] - mean[None, None, :]) / std[None, None, :]).transpose(0, 2, 1)
     y_train = activity_target[fit_indices].astype(np.float32)
-    sample_weight = activity_loss_weight[fit_indices].astype(np.float32)
-    if sample_weight.sum() <= 0:
-        sample_weight = np.ones_like(sample_weight)
+    base_weight = activity_loss_weight[fit_indices].astype(np.float32)
+    if base_weight.sum() <= 0:
+        base_weight = np.ones_like(base_weight)
+    subject_weight_map: dict[str, float] = {}
+    if bool(getattr(config, "subject_balanced_loss", True)):
+        fit_subj = subject_ids[fit_indices]
+        uniq_s, counts_s = np.unique(fit_subj, return_counts=True)
+        inv_counts = {str(s): 1.0 / max(int(c), 1) for s, c in zip(uniq_s, counts_s)}
+        subj_scale = np.asarray([inv_counts[str(s)] for s in fit_subj], dtype=np.float32)
+        combined = base_weight * subj_scale
+        mean_w = float(combined.mean()) if combined.size else 1.0
+        sample_weight = (combined / mean_w).astype(np.float32) if mean_w > 0 else base_weight
+        for s in uniq_s:
+            s_str = str(s)
+            subject_weight_map[s_str] = float(np.mean(sample_weight[fit_subj == s]))
+    else:
+        sample_weight = base_weight
 
     dataset = TensorDataset(
         torch.from_numpy(np.ascontiguousarray(x_train, dtype=np.float32)),
@@ -637,6 +654,8 @@ def fit_activity_cnn(
     metadata = {
         "n_fit_windows": int(len(fit_indices)),
         "n_fit_subjects": int(len(np.unique(subject_ids[fit_indices]))),
+        "subject_balanced_loss": bool(getattr(config, "subject_balanced_loss", True)),
+        "subject_effective_mean_weights": subject_weight_map,
         "epochs": int(config.epochs),
         "final_training_loss": float(losses[-1]),
         "training_loss_history": losses,
@@ -894,7 +913,7 @@ def robust_decision_score_scale(train_scores: np.ndarray) -> float:
     values = np.asarray(train_scores, dtype=float).reshape(-1)
     values = values[np.isfinite(values)]
     if values.size == 0:
-        raise ValueError("Không thể scale SVM decision scores: training scores rỗng/không hữu hạn.")
+        raise ValueError("Kh?ng th? scale SVM decision scores: training scores r?ng/kh?ng h?u h?n.")
     scale = float(np.median(np.abs(values)))
     if not np.isfinite(scale) or scale < 1e-8:
         scale = float(np.median(np.abs(values - np.median(values))))
@@ -903,6 +922,142 @@ def robust_decision_score_scale(train_scores: np.ndarray) -> float:
     if not np.isfinite(scale) or scale < 1e-8:
         scale = 1.0
     return scale
+
+
+def compute_fusion_block_scales(
+    x_cfs_train: np.ndarray,
+    p_act_train: np.ndarray,
+    *,
+    enabled: bool = True,
+) -> tuple[float, float]:
+    """Compute training-only RMS L2 block norms so X_CFS and P_activity contribute comparably."""
+    if not enabled:
+        return 1.0, 1.0
+    x_c = np.asarray(x_cfs_train, dtype=np.float64)
+    p_a = np.asarray(p_act_train, dtype=np.float64)
+    cfs_rms = float(np.sqrt(np.mean(np.sum(x_c ** 2, axis=1)))) if x_c.size else 1.0
+    act_rms = float(np.sqrt(np.mean(np.sum(p_a ** 2, axis=1)))) if p_a.size else 1.0
+    if not np.isfinite(cfs_rms) or cfs_rms < 1e-8:
+        cfs_rms = 1.0
+    if not np.isfinite(act_rms) or act_rms < 1e-8:
+        act_rms = 1.0
+    return cfs_rms, act_rms
+
+
+def build_fusion_matrix(
+    x_cfs: np.ndarray,
+    p_activity: np.ndarray,
+    *,
+    alpha: float,
+    cfs_scale: float,
+    activity_scale: float,
+) -> np.ndarray:
+    """Construct [X_CFS / cfs_scale, alpha * (P_activity / activity_scale)]."""
+    x_norm = np.asarray(x_cfs, dtype=np.float64) / float(cfs_scale)
+    if float(alpha) == 0.0:
+        p_block = np.zeros_like(p_activity, dtype=np.float64)
+    else:
+        p_block = float(alpha) * (np.asarray(p_activity, dtype=np.float64) / float(activity_scale))
+    return np.concatenate([x_norm, p_block], axis=1)
+
+
+def crossfit_svm_oof_normalized_scores(
+    data: dict[str, Any],
+    train_indices: np.ndarray,
+    p_activity_train: np.ndarray,
+    *,
+    k: int,
+    alpha: float,
+    c_val: float,
+    gamma: str | float,
+    class_weight_name: str,
+    custom_fog_weight_ratio: float,
+    svm_cache_size_mb: float,
+    normalize_blocks: bool,
+    n_splits: int,
+    seed: int,
+) -> np.ndarray | None:
+    """Generate Group-aware OOF normalized SVM decision margins without in-sample leakage."""
+    train_indices = np.asarray(train_indices, dtype=int)
+    y_all = data["y"]
+    subjects = data["subject_id"]
+    splits = make_group_splits(
+        train_indices, y_all, subjects, n_splits=n_splits, seed=seed, require_both_classes=False
+    )
+    oof_norm_scores = np.full(len(train_indices), np.nan, dtype=np.float64)
+    global_to_local = {int(idx): pos for pos, idx in enumerate(train_indices.tolist())}
+
+    for sub_tr_abs, sub_va_abs in splits:
+        if len(np.unique(y_all[sub_tr_abs])) < 2:
+            return None
+        tr_local = np.asarray([global_to_local[int(i)] for i in sub_tr_abs], dtype=int)
+        va_local = np.asarray([global_to_local[int(i)] for i in sub_va_abs], dtype=int)
+
+        imp, scl, order, _ = fit_feature_transform(
+            data["X_features"][sub_tr_abs], y_all[sub_tr_abs], k_values=(int(k),)
+        )
+        x_tr_imp = imp.transform(data["X_features"][sub_tr_abs])
+        x_va_imp = imp.transform(data["X_features"][sub_va_abs])
+        if not np.isfinite(x_tr_imp).all() or not np.isfinite(x_va_imp).all():
+            raise ValueError("NaN/Inf sau median imputation trong OOF SVM calibration.")
+        x_tr_s = scl.transform(x_tr_imp)
+        x_va_s = scl.transform(x_va_imp)
+        sel = np.sort(order[: int(k)])
+        cfs_sc, act_sc = compute_fusion_block_scales(
+            x_tr_s[:, sel], p_activity_train[tr_local], enabled=normalize_blocks
+        )
+        x_tr_fus = build_fusion_matrix(
+            x_tr_s[:, sel], p_activity_train[tr_local], alpha=alpha, cfs_scale=cfs_sc, activity_scale=act_sc
+        )
+        x_va_fus = build_fusion_matrix(
+            x_va_s[:, sel], p_activity_train[va_local], alpha=alpha, cfs_scale=cfs_sc, activity_scale=act_sc
+        )
+        sub_svm = SVC(
+            kernel="rbf",
+            C=float(c_val),
+            gamma=gamma,
+            class_weight=resolve_class_weight(class_weight_name, custom_fog_weight_ratio),
+            cache_size=svm_cache_size_mb,
+        )
+        sub_svm.fit(x_tr_fus, y_all[sub_tr_abs])
+        sub_scale = robust_decision_score_scale(sub_svm.decision_function(x_tr_fus))
+        oof_norm_scores[va_local] = sub_svm.decision_function(x_va_fus).astype(float) / sub_scale
+
+    if not np.isfinite(oof_norm_scores).all():
+        return None
+    return oof_norm_scores
+
+
+def fit_group_oof_platt_calibrator(
+    oof_norm_train_scores: np.ndarray | None,
+    y_train: np.ndarray,
+    norm_eval_scores: np.ndarray,
+    y_eval: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Fit 1D logistic calibrator strictly on Group-aware OOF SVM margins; fall back if unstable."""
+    if oof_norm_train_scores is None:
+        return {"stable": False, "reason": "insufficient_oof_calibration_splits", "calibrator": None, "coef": None, "intercept": None, "eval_probs": None}
+    s_oof = np.asarray(oof_norm_train_scores, dtype=float).reshape(-1)
+    y_tr = np.asarray(y_train, dtype=np.int8).reshape(-1)
+    s_ev = np.asarray(norm_eval_scores, dtype=float).reshape(-1)
+    if len(np.unique(y_tr)) < 2 or not np.isfinite(s_oof).all() or np.std(s_oof) < 1e-8:
+        return {"stable": False, "reason": "degenerate_oof_scores_or_single_class", "calibrator": None, "coef": None, "intercept": None, "eval_probs": None}
+    cal = LogisticRegression(solver="lbfgs", class_weight="balanced")
+    cal.fit(s_oof.reshape(-1, 1), y_tr)
+    slope = float(cal.coef_[0, 0])
+    intercept = float(cal.intercept_[0])
+    probs_oof = cal.predict_proba(s_oof.reshape(-1, 1))[:, 1]
+    probs_ev = cal.predict_proba(s_ev.reshape(-1, 1))[:, 1] if len(s_ev) else np.empty(0, dtype=float)
+    if not np.isfinite(slope) or slope <= 0.05 or float(np.ptp(probs_oof)) < 0.15:
+        return {"stable": False, "reason": f"non_monotonic_or_flat_slope(coef={slope:.4f}, ptp={float(np.ptp(probs_oof)):.4f})", "calibrator": None, "coef": slope, "intercept": intercept, "eval_probs": None}
+    if y_eval is not None and len(y_eval) > 0 and len(np.unique(y_eval)) == 2:
+        from sklearn.metrics import log_loss as sk_log_loss
+        prior = np.full(len(y_eval), float(np.mean(y_tr)), dtype=float)
+        val_ll = float(sk_log_loss(y_eval, np.clip(probs_ev, 1e-6, 1.0 - 1e-6)))
+        prior_ll = float(sk_log_loss(y_eval, np.clip(prior, 1e-6, 1.0 - 1e-6)))
+        if val_ll > prior_ll * 1.05:
+            return {"stable": False, "reason": f"val_logloss_worse_than_prior({val_ll:.4f}>{prior_ll:.4f})", "calibrator": None, "coef": slope, "intercept": intercept, "eval_probs": None}
+    return {"stable": True, "reason": "stable_group_oof_platt", "calibrator": cal, "coef": slope, "intercept": intercept, "eval_probs": probs_ev}
 
 
 def apply_segment_median_filter(
@@ -972,30 +1127,56 @@ def parse_odd_int_grid(text: str, *, name: str) -> tuple[int, ...]:
     return values
 
 
+def get_effective_threshold_grids(config: TrainerConfig) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    margin_grid = config.threshold_grid if config.threshold_grid is not None else config.margin_threshold_grid
+    prob_grid = config.prob_threshold_grid
+    if not margin_grid or not all(np.isfinite(x) for x in margin_grid):
+        raise ValueError("margin_threshold_grid ph?i kh?ng r?ng v? h?u h?n.")
+    if not prob_grid or not all(np.isfinite(x) and 0.0 < float(x) < 1.0 for x in prob_grid):
+        raise ValueError("prob_threshold_grid ph?i n?m nghi?m ng?t trong (0, 1).")
+    return tuple(float(x) for x in margin_grid), tuple(float(x) for x in prob_grid)
+
+
 def make_param_grid(config: TrainerConfig, n_features: int) -> list[dict[str, Any]]:
     k_values = tuple(int(k) for k in config.k_grid)
     if any(k <= 0 for k in k_values):
-        raise ValueError("Mọi k trong CFS grid phải >0.")
+        raise ValueError("M?i k trong CFS grid ph?i >0.")
     if any(k > n_features for k in k_values):
-        raise ValueError(f"CFS k-grid {k_values} vượt số feature thực tế {n_features}.")
-    if not config.threshold_grid or not all(np.isfinite(x) for x in config.threshold_grid):
-        raise ValueError("threshold_grid phải không rỗng và hữu hạn.")
+        raise ValueError(f"CFS k-grid {k_values} v??t s? feature th?c t? {n_features}.")
+    margin_grid, prob_grid = get_effective_threshold_grids(config)
     if not config.median_filter_grid or any(k < 1 or k % 2 == 0 for k in config.median_filter_grid):
-        raise ValueError("median_filter_grid chỉ nhận số nguyên dương lẻ.")
+        raise ValueError("median_filter_grid ch? nh?n s? nguy?n d??ng l?.")
+    cal_mode = str(getattr(config, "calibration_mode", "auto")).lower()
+    if cal_mode not in {"norm_margin", "auto", "platt"}:
+        raise ValueError("calibration_mode ch? nh?n norm_margin, auto ho?c platt.")
+    if not np.isfinite(config.custom_fog_weight_ratio) or config.custom_fog_weight_ratio <= 0:
+        raise ValueError("custom_fog_weight_ratio ph?i >0 v? h?u h?n.")
+
+    signal_specs: list[tuple[str, tuple[float, ...]]] = []
+    if cal_mode in {"norm_margin", "auto"}:
+        signal_specs.append(("normalized_margin", margin_grid))
+    if cal_mode in {"auto", "platt"}:
+        signal_specs.append(("calibrated_probability", prob_grid))
+
     candidates = []
-    for k, alpha, c, gamma, cw, threshold, median_size in itertools.product(
+    for k, alpha, c, gamma, cw, median_size in itertools.product(
         k_values, config.alpha_grid, config.c_grid, config.gamma_grid,
-        config.class_weight_grid, config.threshold_grid, config.median_filter_grid
+        config.class_weight_grid, config.median_filter_grid
     ):
         if alpha < 0 or c <= 0:
-            raise ValueError("alpha phải >=0 và C phải >0.")
-        if cw == "custom" and config.custom_fog_weight_ratio <= 0:
-            raise ValueError("Custom class weight cần custom_fog_weight_ratio >0.")
-        candidates.append({
-            "k": int(k), "alpha": float(alpha), "C": float(c), "gamma": gamma,
-            "class_weight": cw, "threshold": float(threshold),
-            "median_filter_size": int(median_size),
-        })
+            raise ValueError("alpha ph?i >=0 v? C ph?i >0.")
+        for signal_type, thr_grid in signal_specs:
+            for threshold in thr_grid:
+                candidates.append({
+                    "k": int(k),
+                    "alpha": float(alpha),
+                    "C": float(c),
+                    "gamma": gamma,
+                    "class_weight": cw,
+                    "signal_type": signal_type,
+                    "threshold": float(threshold),
+                    "median_filter_size": int(median_size),
+                })
     return candidates
 
 
@@ -1363,14 +1544,19 @@ def make_candidates_table(results: dict[str, dict[str, Any]], fold_count: int) -
             "mean_fold_roc_auc": float(np.mean(entry["fold_auc"])) if entry["fold_auc"] else None,
         })
     table = pd.DataFrame(rows)
-    table["_abs_threshold"] = table["threshold"].abs()
+    table["_prefer_margin"] = (table["signal_type"] != "normalized_margin").astype(int)
+    table["_neutral_dist"] = np.where(
+        table["signal_type"] == "calibrated_probability",
+        (table["threshold"] - 0.5).abs(),
+        table["threshold"].abs(),
+    )
     table = table.sort_values(
         ["inner_oof_gm_from_counts", "inner_oof_f1", "inner_oof_sensitivity",
-         "inner_oof_specificity", "median_filter_size", "_abs_threshold"],
-        ascending=[False, False, False, False, True, True],
+         "inner_oof_specificity", "_prefer_margin", "median_filter_size", "_neutral_dist"],
+        ascending=[False, False, False, False, True, True, True],
         na_position="last",
         kind="stable",
-    ).drop(columns=["_abs_threshold"])
+    ).drop(columns=["_prefer_margin", "_neutral_dist"])
     return table.reset_index(drop=True)
 
 
@@ -1388,10 +1574,7 @@ def tune_inner_cv(
         outer_train_idx, data["y"], data["subject_id"],
         n_splits=trainer_config.inner_folds, seed=trainer_config.seed + outer_fold_number,
     )
-    # The SVM is fitted once for each (k, alpha, C, gamma, class-weight) tuple.
-    # Threshold and median-filter choices are evaluated on the same held-out
-    # validation scores, avoiding redundant SVM fitting for post-processing grids.
-    post_keys = {"threshold", "median_filter_size"}
+    post_keys = {"signal_type", "threshold", "median_filter_size"}
     base_to_candidates: dict[str, list[dict[str, Any]]] = {}
     accum: dict[str, dict[str, Any]] = {}
     for params in candidates:
@@ -1401,8 +1584,12 @@ def tune_inner_cv(
         base_to_candidates.setdefault(base_key, []).append(params)
         accum[key] = {
             "params": params, "tp": 0, "tn": 0, "fp": 0, "fn": 0,
-            "fold_gm": [], "fold_auc": [], "n": 0,
+            "fold_gm": [], "fold_auc": [], "n": 0, "cal_stable_folds": 0,
         }
+
+    cal_mode = str(getattr(trainer_config, "calibration_mode", "auto")).lower()
+    use_calibration = cal_mode in {"auto", "platt"}
+    normalize_blocks = bool(getattr(trainer_config, "normalize_fusion_blocks", True))
 
     for inner_no, (inner_train_idx, inner_val_idx) in enumerate(splits, start=1):
         prefix = f"[Outer {outer_fold_number:02d} | Inner {inner_no:02d}/{len(splits)}] "
@@ -1435,8 +1622,12 @@ def tune_inner_cv(
             data["X_features"][inner_train_idx], data["y"][inner_train_idx],
             k_values=trainer_config.k_grid,
         )
-        x_train_scaled = scaler.transform(imputer.transform(data["X_features"][inner_train_idx]))
-        x_val_scaled = scaler.transform(imputer.transform(data["X_features"][inner_val_idx]))
+        x_train_imp = imputer.transform(data["X_features"][inner_train_idx])
+        x_val_imp = imputer.transform(data["X_features"][inner_val_idx])
+        if not np.isfinite(x_train_imp).all() or not np.isfinite(x_val_imp).all():
+            raise ValueError(f"{prefix}Ph?t hi?n NaN/Inf sau median imputation.")
+        x_train_scaled = scaler.transform(x_train_imp)
+        x_val_scaled = scaler.transform(x_val_imp)
 
         for base_key, variants in base_to_candidates.items():
             base = {k: v for k, v in variants[0].items() if k not in post_keys}
@@ -1445,8 +1636,15 @@ def tune_inner_cv(
             x_train_cfs = x_train_scaled[:, selected]
             x_val_cfs = x_val_scaled[:, selected]
             alpha = float(base["alpha"])
-            x_train_fusion = np.concatenate([x_train_cfs, alpha * p_train], axis=1)
-            x_val_fusion = np.concatenate([x_val_cfs, alpha * p_val], axis=1)
+            cfs_scale, act_scale = compute_fusion_block_scales(
+                x_train_cfs, p_train, enabled=normalize_blocks
+            )
+            x_train_fusion = build_fusion_matrix(
+                x_train_cfs, p_train, alpha=alpha, cfs_scale=cfs_scale, activity_scale=act_scale
+            )
+            x_val_fusion = build_fusion_matrix(
+                x_val_cfs, p_val, alpha=alpha, cfs_scale=cfs_scale, activity_scale=act_scale
+            )
             model = SVC(
                 kernel="rbf", C=float(base["C"]), gamma=base["gamma"],
                 class_weight=resolve_class_weight(str(base["class_weight"]), trainer_config.custom_fog_weight_ratio),
@@ -1458,6 +1656,23 @@ def tune_inner_cv(
             val_scores = model.decision_function(x_val_fusion).astype(float)
             normalized_val_scores = val_scores / score_scale
             y_val = np.asarray(data["y"][inner_val_idx], dtype=np.int8)
+
+            cal_result = {"stable": False, "eval_probs": None}
+            if use_calibration and any(v["signal_type"] == "calibrated_probability" for v in variants):
+                oof_svm_scores = crossfit_svm_oof_normalized_scores(
+                    data, inner_train_idx, p_train,
+                    k=k, alpha=alpha, c_val=float(base["C"]), gamma=base["gamma"],
+                    class_weight_name=str(base["class_weight"]),
+                    custom_fog_weight_ratio=trainer_config.custom_fog_weight_ratio,
+                    svm_cache_size_mb=trainer_config.svm_cache_size_mb,
+                    normalize_blocks=normalize_blocks,
+                    n_splits=int(getattr(trainer_config, "oof_calibration_folds", 3)),
+                    seed=trainer_config.seed + outer_fold_number * 500 + inner_no * 19,
+                )
+                cal_result = fit_group_oof_platt_calibrator(
+                    oof_svm_scores, data["y"][inner_train_idx], normalized_val_scores, y_val
+                )
+
             val_auc = (
                 float(roc_auc_score(y_val, normalized_val_scores))
                 if len(np.unique(y_val)) == 2 else None
@@ -1466,9 +1681,18 @@ def tune_inner_cv(
             for params in variants:
                 key = json.dumps(params, sort_keys=True)
                 acc = accum[key]
+                sig_type = str(params["signal_type"])
                 threshold = float(params["threshold"])
                 median_size = int(params["median_filter_size"])
-                raw_pred = (normalized_val_scores > threshold).astype(np.int8)
+                if sig_type == "calibrated_probability":
+                    if cal_result["stable"] and cal_result["eval_probs"] is not None:
+                        raw_pred = (cal_result["eval_probs"] > threshold).astype(np.int8)
+                        acc["cal_stable_folds"] += 1
+                    else:
+                        raw_pred = (normalized_val_scores > 0.0).astype(np.int8)
+                else:
+                    raw_pred = (normalized_val_scores > threshold).astype(np.int8)
+
                 pred = apply_segment_median_filter(
                     raw_pred, inner_val_idx, data, median_size,
                     expected_step_sec=trainer_config.step_fallback_sec,
@@ -1491,11 +1715,15 @@ def tune_inner_cv(
 
     table = make_candidates_table(accum, len(splits))
     if table.empty or table["inner_oof_gm_from_counts"].isna().all():
-        raise RuntimeError("Không có candidate SVM/CFS/threshold/median hợp lệ sau Inner CV.")
+        raise RuntimeError("Kh?ng c? candidate SVM/CFS/threshold/median h?p l? sau Inner CV.")
     best_row = table.iloc[0].to_dict()
     best = {
-        "k": int(best_row["k"]), "alpha": float(best_row["alpha"]), "C": float(best_row["C"]),
-        "gamma": best_row["gamma"], "class_weight": str(best_row["class_weight"]),
+        "k": int(best_row["k"]),
+        "alpha": float(best_row["alpha"]),
+        "C": float(best_row["C"]),
+        "gamma": best_row["gamma"],
+        "class_weight": str(best_row["class_weight"]),
+        "signal_type": str(best_row["signal_type"]),
         "threshold": float(best_row["threshold"]),
         "median_filter_size": int(best_row["median_filter_size"]),
     }
@@ -1540,15 +1768,30 @@ def fit_outer_model(
         data["X_features"][outer_train_idx], data["y"][outer_train_idx],
         k_values=(int(params["k"]),),
     )
-    x_train_scaled = scaler.transform(imputer.transform(data["X_features"][outer_train_idx]))
-    x_test_scaled = (
-        scaler.transform(imputer.transform(data["X_features"][outer_test_valid_idx]))
-        if len(outer_test_valid_idx) else np.empty((0, x_train_scaled.shape[1]), dtype=np.float64)
-    )
+    x_train_imp = imputer.transform(data["X_features"][outer_train_idx])
+    if not np.isfinite(x_train_imp).all():
+        raise ValueError(f"{prefix}NaN/Inf sau median imputation ? outer-train.")
+    x_train_scaled = scaler.transform(x_train_imp)
+    if len(outer_test_valid_idx):
+        x_test_imp = imputer.transform(data["X_features"][outer_test_valid_idx])
+        if not np.isfinite(x_test_imp).all():
+            raise ValueError(f"{prefix}NaN/Inf sau median imputation ? outer-test.")
+        x_test_scaled = scaler.transform(x_test_imp)
+    else:
+        x_test_scaled = np.empty((0, x_train_scaled.shape[1]), dtype=np.float64)
+
     selected = np.sort(cfs_order[: int(params["k"])])
     alpha = float(params["alpha"])
-    x_train = np.concatenate([x_train_scaled[:, selected], alpha * p_train], axis=1)
-    x_test = np.concatenate([x_test_scaled[:, selected], alpha * p_test], axis=1)
+    normalize_blocks = bool(getattr(trainer_config, "normalize_fusion_blocks", True))
+    cfs_scale, act_scale = compute_fusion_block_scales(
+        x_train_scaled[:, selected], p_train, enabled=normalize_blocks
+    )
+    x_train = build_fusion_matrix(
+        x_train_scaled[:, selected], p_train, alpha=alpha, cfs_scale=cfs_scale, activity_scale=act_scale
+    )
+    x_test = build_fusion_matrix(
+        x_test_scaled[:, selected], p_test, alpha=alpha, cfs_scale=cfs_scale, activity_scale=act_scale
+    )
     svm = SVC(
         kernel="rbf", C=float(params["C"]), gamma=params["gamma"],
         class_weight=resolve_class_weight(str(params["class_weight"]), trainer_config.custom_fog_weight_ratio),
@@ -1557,10 +1800,58 @@ def fit_outer_model(
     svm.fit(x_train, data["y"][outer_train_idx])
     train_scores = svm.decision_function(x_train)
     score_scale = robust_decision_score_scale(train_scores)
+
+    requested_sig_type = str(params.get("signal_type", "normalized_margin"))
+    applied_sig_type = "normalized_margin"
+    applied_threshold = float(params["threshold"])
+    calibrator_obj = None
+    calibration_meta: dict[str, Any] = {
+        "calibration_mode": str(getattr(trainer_config, "calibration_mode", "auto")),
+        "requested_signal_type": requested_sig_type,
+        "applied_signal_type": "normalized_margin",
+        "calibrated": False,
+        "fallback_triggered": False,
+        "fallback_reason": None,
+        "platt_coef": None,
+        "platt_intercept": None,
+        "oof_folds": int(getattr(trainer_config, "oof_calibration_folds", 3)),
+    }
+
     if len(outer_test_valid_idx):
         scores = svm.decision_function(x_test).astype(float)
         normalized_scores = scores / score_scale
-        raw_predictions = (normalized_scores > float(params["threshold"])).astype(np.int8)
+        decision_signal_test = normalized_scores
+
+        if requested_sig_type == "calibrated_probability":
+            oof_outer_scores = crossfit_svm_oof_normalized_scores(
+                data, outer_train_idx, p_train,
+                k=int(params["k"]), alpha=alpha, c_val=float(params["C"]), gamma=params["gamma"],
+                class_weight_name=str(params["class_weight"]),
+                custom_fog_weight_ratio=trainer_config.custom_fog_weight_ratio,
+                svm_cache_size_mb=trainer_config.svm_cache_size_mb,
+                normalize_blocks=normalize_blocks,
+                n_splits=int(getattr(trainer_config, "oof_calibration_folds", 3)),
+                seed=trainer_config.seed + outer_fold_number * 709,
+            )
+            cal_out = fit_group_oof_platt_calibrator(
+                oof_outer_scores, data["y"][outer_train_idx], normalized_scores
+            )
+            calibration_meta["platt_coef"] = cal_out["coef"]
+            calibration_meta["platt_intercept"] = cal_out["intercept"]
+            if cal_out["stable"] and cal_out["eval_probs"] is not None:
+                applied_sig_type = "calibrated_probability"
+                decision_signal_test = cal_out["eval_probs"]
+                calibrator_obj = cal_out["calibrator"]
+                calibration_meta["applied_signal_type"] = "calibrated_probability"
+                calibration_meta["calibrated"] = True
+            else:
+                applied_sig_type = "normalized_margin"
+                applied_threshold = 0.0
+                decision_signal_test = normalized_scores
+                calibration_meta["fallback_triggered"] = True
+                calibration_meta["fallback_reason"] = cal_out["reason"]
+
+        raw_predictions = (decision_signal_test > applied_threshold).astype(np.int8)
         predictions = apply_segment_median_filter(
             raw_predictions, outer_test_valid_idx, data, int(params["median_filter_size"]),
             expected_step_sec=trainer_config.step_fallback_sec,
@@ -1568,6 +1859,7 @@ def fit_outer_model(
     else:
         scores = np.empty(0, dtype=float)
         normalized_scores = np.empty(0, dtype=float)
+        decision_signal_test = np.empty(0, dtype=float)
         raw_predictions = np.empty(0, dtype=np.int8)
         predictions = np.empty(0, dtype=np.int8)
 
@@ -1575,28 +1867,35 @@ def fit_outer_model(
     model_dir.mkdir(parents=True, exist_ok=True)
     safe_subject = subject_name.replace("/", "_").replace("\\", "_")
     model_prefix = model_dir / f"outer_{outer_fold_number:02d}_{safe_subject}"
+    all_feat_names = data["feature_names"].tolist()
     joblib.dump({
         "trainer_version": TRAINER_VERSION,
         "dataset_sha256": data["dataset_sha256"],
         "held_out_subject": subject_name,
+        "all_feature_names": all_feat_names,
         "selected_feature_indices": selected,
         "selected_feature_names": data["feature_names"][selected].tolist(),
         "imputer": imputer,
         "scaler": scaler,
         "svm": svm,
         "fusion_alpha": alpha,
+        "fusion_cfs_block_scale": float(cfs_scale),
+        "fusion_activity_block_scale": float(act_scale),
         "svm_params": params,
-        "decision_threshold_normalized_margin": float(params["threshold"]),
+        "applied_signal_type": applied_sig_type,
+        "applied_decision_threshold": float(applied_threshold),
+        "decision_threshold_normalized_margin": float(applied_threshold),
         "decision_score_scale_training_median_abs": float(score_scale),
+        "platt_calibrator": calibrator_obj,
+        "calibration_metadata": calibration_meta,
         "median_filter_size": int(params["median_filter_size"]),
         "activity_channel_mean": channel_mean,
         "activity_channel_std": channel_std,
         "activity_cnn_config": asdict(final_cnn_config),
-        "activity_cnn_architecture": "Conv1D(32,64,96)-GroupNorm-GELU-GlobalAvgPool-FC(64)-7",
+        "activity_cnn_architecture": f"Conv1D(32,64,96)-GroupNorm-GELU-GlobalAvgPool-FC(64)-7 (in={int(data['X_activity'].shape[2])})",
         "activity_oof_folds": trainer_config.oof_cnn_folds,
     }, model_prefix.with_suffix(".joblib"))
     cnn_checkpoint_path = Path(str(model_prefix) + "_activity_cnn.pt")
-
     torch.save({
         "state_dict": {k: v.detach().cpu() for k, v in final_cnn.state_dict().items()},
         "input_mean": channel_mean,
@@ -1604,12 +1903,17 @@ def fit_outer_model(
         "architecture": f"ActivityCNN_{int(data['X_activity'].shape[2])}x120_to_7",
         "config": asdict(final_cnn_config),
     }, cnn_checkpoint_path)
-
     metadata = {
         "held_out_subject": subject_name,
         "outer_train_subjects": sorted(np.unique(data["subject_id"][outer_train_idx]).tolist()),
         "params": params,
+        "applied_signal_type": applied_sig_type,
+        "applied_decision_threshold": float(applied_threshold),
         "decision_score_scale_training_median_abs": float(score_scale),
+        "fusion_cfs_block_scale": float(cfs_scale),
+        "fusion_activity_block_scale": float(act_scale),
+        "calibration_metadata": calibration_meta,
+        "decision_signal_test": decision_signal_test,
         "selected_feature_indices": selected.tolist(),
         "selected_feature_names": data["feature_names"][selected].tolist(),
         "feature_transform": transform_meta,
@@ -1818,7 +2122,12 @@ def run_training(
             "sensor_availability": float(len(test_valid_idx) / len(test_all_idx)) if len(test_all_idx) else None,
             "sensor_valid_monitoring_hours": hours,
             "best_params": best_params,
-            "model_metadata": model_meta,
+            "applied_signal_type": model_meta.get("applied_signal_type"),
+            "applied_decision_threshold": model_meta.get("applied_decision_threshold"),
+            "calibration_metadata": model_meta.get("calibration_metadata"),
+            "fusion_cfs_block_scale": model_meta.get("fusion_cfs_block_scale"),
+            "fusion_activity_block_scale": model_meta.get("fusion_activity_block_scale"),
+            "model_metadata": {k: v for k, v in model_meta.items() if k != "decision_signal_test"},
             "inner_tuning_csv": str(best_params_path),
             "elapsed_seconds": float(time.time() - fold_start),
         })
@@ -1846,8 +2155,10 @@ def run_training(
             "prediction_available": data["sensor_valid_mask"][test_all_idx],
             "decision_score": np.nan,
             "normalized_decision_score": np.nan,
+            "decision_signal": np.nan,
+            "decision_signal_type": str(model_meta.get("applied_signal_type", "normalized_margin")),
             "decision_score_scale": np.nan,
-            "decision_threshold": float(best_params["threshold"]),
+            "decision_threshold": float(model_meta.get("applied_decision_threshold", best_params["threshold"])),
             "median_filter_size": int(best_params["median_filter_size"]),
             "y_pred_raw": -1,
             "y_pred": -1,
@@ -1867,6 +2178,7 @@ def run_training(
             raise RuntimeError("Held-out prediction count does not match sensor-valid test windows.")
         row_frame.loc[local_positions, "decision_score"] = scores
         row_frame.loc[local_positions, "normalized_decision_score"] = normalized_scores
+        row_frame.loc[local_positions, "decision_signal"] = model_meta.get("decision_signal_test", normalized_scores)
         row_frame.loc[local_positions, "decision_score_scale"] = model_meta["decision_score_scale_training_median_abs"]
         row_frame.loc[local_positions, "y_pred_raw"] = raw_predictions
         row_frame.loc[local_positions, "y_pred"] = predictions
@@ -1909,6 +2221,11 @@ def run_training(
     subject_metric_df = fold_df.copy()
     activity_df = pd.DataFrame(activity_rows_all)
     activity_branch_df = pd.DataFrame(activity_rows_branch_all)
+    expected_pred_rows = int(sum(np.sum(data["subject_id"] == s) for s in selected_subjects))
+    if len(predictions_df) != expected_pred_rows:
+        raise RuntimeError(f"S? d?ng outer_loso_predictions ({len(predictions_df)}) kh?ng kh?p ({expected_pred_rows}).")
+    if int(predictions_df["sensor_valid_mask"].sum()) != int(sum(x["n_test_sensor_valid_windows"] for x in fold_metrics)):
+        raise RuntimeError("S? c?a s? sensor-valid trong predictions kh?ng kh?p fold metrics.")
     predictions_df.to_csv(output / "outer_loso_predictions.csv", index=False, encoding="utf-8-sig")
     fold_df.to_csv(output / "outer_loso_fold_metrics.csv", index=False, encoding="utf-8-sig")
     tuning_df.to_csv(output / "nested_inner_tuning_all_folds.csv", index=False, encoding="utf-8-sig")
@@ -2157,8 +2474,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         description="Nested subject-wise LOSO trainer: 1D-CNN Activity + 944 handcrafted features + CFS + Weighted SVM-RBF."
     )
     parser.add_argument("--dataset", required=True, help="Frozen NPZ v1.0.2 created by freeze_sensor_quality_dataset.py")
-    parser.add_argument("--expected-sha256", default="AUTO", help="Expected SHA-256 of the frozen artifact; AUTO enforces v1.0.2 canonical hash")
-    parser.add_argument("--output", default="reports/train_fog_hybrid_v0_1_2", help="Output directory")
+    parser.add_argument("--expected-sha256", default=CANONICAL_FROZEN_SHA256, help="Expected SHA-256 of the frozen v1.0.2 artifact; use empty string to disable strict hash check")
+    parser.add_argument("--output", default="reports/train_fog_hybrid_v0_1_3", help="Output directory")
     parser.add_argument("--inner-folds", type=int, default=3)
     parser.add_argument("--oof-cnn-folds", type=int, default=3)
     parser.add_argument("--cnn-epochs", type=int, default=25)
@@ -2170,12 +2487,18 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--c-grid", default="0.001,0.01,0.1,1,10,100", help="Expanded C grid; tune only inside inner CV")
     parser.add_argument("--gamma-grid", default="scale,auto,0.001,0.01,0.1", help="RBF gamma grid; accepts scale, auto and positive numbers")
-    parser.add_argument("--class-weight-grid", default="balanced", help="default balanced (weighted SVM); add none only as an explicit ablation")
+    parser.add_argument("--class-weight-grid", default="balanced,none,custom", help="SVM class weights to compare in inner CV: balanced, none, custom")
     parser.add_argument("--alpha-grid", default="0,0.5,1")
     parser.add_argument("--k-grid", default="35,45,55")
-    parser.add_argument("--threshold-grid", default="-1,-0.5,0,0.5,1", help="Threshold grid on normalized SVC margins; not probabilities")
+    parser.add_argument("--margin-threshold-grid", default="-0.5,-0.25,-0.15,0,0.15,0.25,0.5", help="Threshold grid on normalized SVC margins (negative, 0, positive)")
+    parser.add_argument("--prob-threshold-grid", default="0.3,0.4,0.5,0.6,0.7", help="Threshold grid on Group-aware OOF Platt-calibrated probabilities (0..1)")
+    parser.add_argument("--threshold-grid", default=None, help="Deprecated alias overriding margin-threshold-grid")
+    parser.add_argument("--calibration-mode", choices=["norm_margin", "auto", "platt"], default="auto", help="Group-aware OOF Platt calibration with automatic fallback (auto), forced (platt), or margin only (norm_margin)")
+    parser.add_argument("--oof-calibration-folds", type=int, default=3, help="Group CV folds for leakage-free OOF SVM calibration scores")
+    parser.add_argument("--no-subject-balanced-cnn", action="store_true", help="Disable inverse subject-count weighting in CNN Activity loss")
+    parser.add_argument("--no-block-norm", action="store_true", help="Disable training-only L2 block normalization between X_CFS and P_activity")
     parser.add_argument("--median-filter-grid", default="1,3,5", help="Odd median-filter window sizes; 1 disables filtering")
-    parser.add_argument("--custom-fog-weight-ratio", type=float, default=1.0)
+    parser.add_argument("--custom-fog-weight-ratio", type=float, default=2.0, help="Positive class (FOG) weight ratio when class-weight=custom")
     parser.add_argument("--svm-cache-size-mb", type=float, default=1024.0)
     parser.add_argument("--step-fallback-sec", type=float, default=1.0)
     parser.add_argument("--outer-subjects", default=None, help="Comma-separated subjects for DEVELOPMENT runs only; omit for full LOSO")
@@ -2186,23 +2509,17 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     if args.inner_folds < 2 or args.oof_cnn_folds < 2:
-        raise SystemExit("--inner-folds và --oof-cnn-folds phải >=2.")
+        raise SystemExit("--inner-folds v? --oof-cnn-folds ph?i >=2.")
     if args.cnn_epochs < 1 or args.cnn_batch_size < 2 or args.cnn_learning_rate <= 0:
-        raise SystemExit("CNN epochs/batch-size/learning-rate không hợp lệ.")
+        raise SystemExit("CNN epochs/batch-size/learning-rate kh?ng h?p l?.")
     if args.svm_cache_size_mb <= 0 or args.step_fallback_sec <= 0:
-        raise SystemExit("SVM cache và step fallback phải >0.")
+        raise SystemExit("SVM cache v? step fallback ph?i >0.")
 
-    explicit_sha = None if args.expected_sha256 in ("", "AUTO", None) else args.expected_sha256
     data = load_frozen_dataset(
         args.dataset,
-        expected_sha256=explicit_sha,
+        expected_sha256=(args.expected_sha256 or None),
         require_canonical_shape=True,
     )
-    if args.expected_sha256 == "AUTO" and _scalar_string(data.get("dataset_version", "")) == SUPPORTED_DATASET_VERSION:
-        if data["dataset_sha256"].lower() != CANONICAL_FROZEN_SHA256.lower():
-            raise ValueError(
-                f"Frozen NPZ SHA-256 không khớp bản đã chốt: expected={CANONICAL_FROZEN_SHA256}, actual={data['dataset_sha256']}."
-            )
     trainer_cfg = TrainerConfig(
         inner_folds=args.inner_folds,
         oof_cnn_folds=args.oof_cnn_folds,
@@ -2212,11 +2529,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         class_weight_grid=parse_class_weight_grid(args.class_weight_grid),
         alpha_grid=parse_float_grid(args.alpha_grid, name="alpha-grid"),
         k_grid=tuple(int(float(x.strip())) for x in args.k_grid.split(",") if x.strip()),
-        threshold_grid=parse_float_grid(args.threshold_grid, name="threshold-grid"),
+        margin_threshold_grid=parse_float_grid(args.margin_threshold_grid, name="margin-threshold-grid"),
+        prob_threshold_grid=parse_float_grid(args.prob_threshold_grid, name="prob-threshold-grid"),
+        threshold_grid=(parse_float_grid(args.threshold_grid, name="threshold-grid") if args.threshold_grid is not None else None),
         median_filter_grid=parse_odd_int_grid(args.median_filter_grid, name="median-filter-grid"),
         custom_fog_weight_ratio=args.custom_fog_weight_ratio,
         svm_cache_size_mb=args.svm_cache_size_mb,
         step_fallback_sec=args.step_fallback_sec,
+        normalize_fusion_blocks=not args.no_block_norm,
+        calibration_mode=args.calibration_mode,
+        oof_calibration_folds=args.oof_calibration_folds,
     )
     cnn_cfg = CNNConfig(
         epochs=args.cnn_epochs,
@@ -2226,6 +2548,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         dropout=args.cnn_dropout,
         seed=args.seed,
         device=args.device,
+        subject_balanced_loss=not args.no_subject_balanced_cnn,
     )
     device = resolve_device(args.device)
     outer_subjects = [x.strip() for x in args.outer_subjects.split(",") if x.strip()] if args.outer_subjects else None
