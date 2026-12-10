@@ -70,7 +70,18 @@ from torch.utils.data import DataLoader, TensorDataset
 
 TRAINER_VERSION = "fogstar-hybrid-trainer-0.1.2"
 SUPPORTED_DATASET_VERSION = "fogstar-sensor-quality-dataset-v1.0.2"
+SUPPORTED_DATASET_VERSION_3POS = "fogstar-sensor-quality-dataset-3pos-v2.0.0"
 CANONICAL_FROZEN_SHA256 = "0635ac587226ec90f73aa9c996796231d8b6fd299e40a0ac686dd24c4f415020"
+CHANNELS_2POS = (
+    "ankleL_acc_x", "ankleL_acc_y", "ankleL_acc_z",
+    "ankleL_gyro_x", "ankleL_gyro_y", "ankleL_gyro_z",
+    "ankleR_acc_x", "ankleR_acc_y", "ankleR_acc_z",
+    "ankleR_gyro_x", "ankleR_gyro_y", "ankleR_gyro_z",
+)
+CHANNELS_3POS = CHANNELS_2POS + (
+    "back_acc_x", "back_acc_y", "back_acc_z",
+    "back_gyro_x", "back_gyro_y", "back_gyro_z",
+)
 ACTIVITY_NAMES = [
     "Walking", "Sit", "Stand", "Sit-to-Stand", "Stand-to-Sit", "Turn Right", "Turn Left"
 ]
@@ -206,10 +217,17 @@ def load_frozen_dataset(
         )
     if integrity.get("imputer_scaler_cfs_fitted") is not False:
         raise ValueError("Frozen manifest phải xác nhận imputer_scaler_cfs_fitted=false.")
-    if expected_dataset_version and dataset_version != expected_dataset_version:
-        raise ValueError(
-            f"Dataset version không khớp: cần {expected_dataset_version!r}, nhận {dataset_version!r}."
-        )
+    if expected_dataset_version:
+        if expected_dataset_version == SUPPORTED_DATASET_VERSION:
+            allowed_versions = {SUPPORTED_DATASET_VERSION, SUPPORTED_DATASET_VERSION_3POS}
+            if dataset_version not in allowed_versions:
+                raise ValueError(
+                    f"Dataset version không khớp: cần một trong {sorted(allowed_versions)}, nhận {dataset_version!r}."
+                )
+        elif dataset_version != expected_dataset_version:
+            raise ValueError(
+                f"Dataset version không khớp: cần {expected_dataset_version!r}, nhận {dataset_version!r}."
+            )
 
     X_activity = np.asarray(data["X_activity"], dtype=np.float32)
     X_features = np.asarray(data["X_features"], dtype=np.float32)
@@ -221,50 +239,53 @@ def load_frozen_dataset(
     subjects = np.asarray(data["subject_id"], dtype=str).reshape(-1)
     n = len(y)
 
+    is_3pos = (dataset_version == SUPPORTED_DATASET_VERSION_3POS) or (
+        X_activity.ndim == 3 and X_activity.shape[2] == 18
+    )
+    expected_n_channels = 18 if is_3pos else 12
+    expected_n_features = 1434 if is_3pos else 944
+    expected_channels = np.asarray(CHANNELS_3POS if is_3pos else CHANNELS_2POS, dtype=str)
+
     if require_canonical_shape:
         expected_subjects = {f"S{i:02d}" for i in range(1, 23)}
         actual_subjects = set(subjects.tolist())
         if (
             n != 5326
-            or X_features.shape != (5326, 944)
-            or X_activity.shape != (5326, 120, 12)
+            or X_features.shape != (5326, expected_n_features)
+            or X_activity.shape != (5326, 120, expected_n_channels)
             or activity_target.shape != (5326, 7)
         ):
             raise ValueError(
-                "Canonical v1.0.2 phải có X_activity (5326,120,12), "
-                "X_features (5326,944), activity_target (5326,7) và 5.326 windows."
+                f"Canonical {dataset_version} phải có X_activity (5326,120,{expected_n_channels}), "
+                f"X_features (5326,{expected_n_features}), activity_target (5326,7) và 5.326 windows."
             )
         if actual_subjects != expected_subjects:
             raise ValueError(
-                f"Canonical v1.0.2 phải có đủ S01-S22; nhận {sorted(actual_subjects)}."
+                f"Canonical {dataset_version} phải có đủ S01-S22; nhận {sorted(actual_subjects)}."
             )
         expected_zero_fog = {"S06", "S07", "S08", "S10", "S14", "S18"}
         actual_zero_fog = {sid for sid in expected_subjects if int(y[subjects == sid].sum()) == 0}
         if actual_zero_fog != expected_zero_fog:
             raise ValueError(
-                "Danh sách zero-FOG subjects không khớp canonical v1.0.2: "
+                f"Danh sách zero-FOG subjects không khớp canonical {dataset_version}: "
                 f"{sorted(actual_zero_fog)}."
             )
 
-    if X_activity.ndim != 3 or X_activity.shape[0] != n or X_activity.shape[1:] != (120, 12):
-        raise ValueError(f"X_activity phải có shape (N,120,12), nhận {X_activity.shape}.")
+    if X_activity.ndim != 3 or X_activity.shape[0] != n or X_activity.shape[1:] != (120, expected_n_channels):
+        raise ValueError(f"X_activity phải có shape (N,120,{expected_n_channels}), nhận {X_activity.shape}.")
     if X_features.ndim != 2 or X_features.shape[0] != n:
         raise ValueError(f"X_features phải có shape (N,F), nhận {X_features.shape}.")
     feature_names = np.asarray(data["feature_names"], dtype=str).reshape(-1)
     if len(feature_names) != X_features.shape[1] or len(set(feature_names.tolist())) != len(feature_names):
         raise ValueError("feature_names không khớp số cột hoặc có tên trùng.")
-    expected_channels = np.asarray([
-        "ankleL_acc_x", "ankleL_acc_y", "ankleL_acc_z",
-        "ankleL_gyro_x", "ankleL_gyro_y", "ankleL_gyro_z",
-        "ankleR_acc_x", "ankleR_acc_y", "ankleR_acc_z",
-        "ankleR_gyro_x", "ankleR_gyro_y", "ankleR_gyro_z",
-    ], dtype=str)
+    
     loaded_channels = np.asarray(data["channel_names"], dtype=str).reshape(-1)
     if not np.array_equal(loaded_channels, expected_channels):
         raise ValueError(
-            "channel_names/order không khớp 12 kênh canonical được CNN sử dụng: "
+            f"channel_names/order không khớp {expected_n_channels} kênh canonical được CNN sử dụng: "
             f"{loaded_channels.tolist()}"
         )
+    
     if activity_target.shape != (n, 7):
         raise ValueError(f"activity_target phải có shape (N,7), nhận {activity_target.shape}.")
     for name, arr in {
@@ -385,12 +406,14 @@ def load_frozen_dataset(
             raise ValueError("n_a2_sensor_failure_windows trong manifest không khớp quality class.")
         if int(sensor_summary.get("n_a3_uncertain_windows", actual_a3)) != actual_a3:
             raise ValueError("n_a3_uncertain_windows trong manifest không khớp quality class.")
-        if require_canonical_shape and (int(sensor_valid.sum()), actual_a2, actual_a3) != (5026, 299, 1):
+        
+        is_canonical_2pos = require_canonical_shape and (dataset_version == SUPPORTED_DATASET_VERSION)
+        if is_canonical_2pos and (int(sensor_valid.sum()), actual_a2, actual_a3) != (5026, 299, 1):
             raise ValueError(
                 "Sensor quality counts không khớp frozen v1.0.2 đã chốt: "
                 f"valid={int(sensor_valid.sum())}, A2={actual_a2}, A3={actual_a3}."
             )
-        if require_canonical_shape:
+        if is_canonical_2pos:
             expected_quality_counts = {
                 "fog_windows_total": 1159,
                 "nonfog_windows_total": 4167,
@@ -488,7 +511,9 @@ def load_frozen_dataset(
                 f"Episode sensor-availability mismatch for {key}: "
                 f"manifest={episode_audit[key]}, reconstructed={actual}."
             )
-    if require_canonical_shape:
+    if require_canonical_shape and len(derived_events) != 101:
+        raise ValueError(f"Canonical dataset phải có 101 ground-truth episodes, nhận {len(derived_events)}.")
+    if require_canonical_shape and (dataset_version == SUPPORTED_DATASET_VERSION):
         expected_episode_counts = {
             "n_ground_truth_episodes": 101,
             "episodes_with_window_overlap": 101,
@@ -585,7 +610,7 @@ def fit_activity_cnn(
     )
 
     seed_everything(config.seed)
-    model = ActivityCNN(dropout=config.dropout).to(device)
+    model = ActivityCNN(in_channels=int(X_activity.shape[2]), dropout=config.dropout).to(device)
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay
     )
@@ -1571,13 +1596,15 @@ def fit_outer_model(
         "activity_oof_folds": trainer_config.oof_cnn_folds,
     }, model_prefix.with_suffix(".joblib"))
     cnn_checkpoint_path = Path(str(model_prefix) + "_activity_cnn.pt")
+
     torch.save({
         "state_dict": {k: v.detach().cpu() for k, v in final_cnn.state_dict().items()},
         "input_mean": channel_mean,
         "input_std": channel_std,
-        "architecture": "ActivityCNN_12x120_to_7",
+        "architecture": f"ActivityCNN_{int(data['X_activity'].shape[2])}x120_to_7",
         "config": asdict(final_cnn_config),
     }, cnn_checkpoint_path)
+
     metadata = {
         "held_out_subject": subject_name,
         "outer_train_subjects": sorted(np.unique(data["subject_id"][outer_train_idx]).tolist()),
@@ -2130,7 +2157,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         description="Nested subject-wise LOSO trainer: 1D-CNN Activity + 944 handcrafted features + CFS + Weighted SVM-RBF."
     )
     parser.add_argument("--dataset", required=True, help="Frozen NPZ v1.0.2 created by freeze_sensor_quality_dataset.py")
-    parser.add_argument("--expected-sha256", default=CANONICAL_FROZEN_SHA256, help="Expected SHA-256 of the frozen v1.0.2 artifact; use empty string to disable strict hash check")
+    parser.add_argument("--expected-sha256", default="AUTO", help="Expected SHA-256 of the frozen artifact; AUTO enforces v1.0.2 canonical hash")
     parser.add_argument("--output", default="reports/train_fog_hybrid_v0_1_2", help="Output directory")
     parser.add_argument("--inner-folds", type=int, default=3)
     parser.add_argument("--oof-cnn-folds", type=int, default=3)
@@ -2165,11 +2192,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.svm_cache_size_mb <= 0 or args.step_fallback_sec <= 0:
         raise SystemExit("SVM cache và step fallback phải >0.")
 
+    explicit_sha = None if args.expected_sha256 in ("", "AUTO", None) else args.expected_sha256
     data = load_frozen_dataset(
         args.dataset,
-        expected_sha256=(args.expected_sha256 or None),
+        expected_sha256=explicit_sha,
         require_canonical_shape=True,
     )
+    if args.expected_sha256 == "AUTO" and _scalar_string(data.get("dataset_version", "")) == SUPPORTED_DATASET_VERSION:
+        if data["dataset_sha256"].lower() != CANONICAL_FROZEN_SHA256.lower():
+            raise ValueError(
+                f"Frozen NPZ SHA-256 không khớp bản đã chốt: expected={CANONICAL_FROZEN_SHA256}, actual={data['dataset_sha256']}."
+            )
     trainer_cfg = TrainerConfig(
         inner_folds=args.inner_folds,
         oof_cnn_folds=args.oof_cnn_folds,
