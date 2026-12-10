@@ -165,10 +165,25 @@ def validate_nested_split_plan(
         )
         total_outer_oof_splits += len(outer_oof)
 
-        activity_fit_counts = [
-            int(np.sum(activity_mask[fit_idx])) for fit_idx, _ in outer_oof
+        # Include every CNN fit represented by the nested protocol:
+        # (a) each inner-training OOF CNN,
+        # (b) the final CNN trained on each complete inner-training partition,
+        # (c) each outer-training OOF CNN, and
+        # (d) the final CNN trained on the complete outer-training partition.
+        inner_oof_fit_counts = [
+            int(fold["activity_supervised_fit_windows"])
+            for inner_row in inner_rows
+            for fold in inner_row["activity_oof"]["folds"]
         ]
-        all_fit_counts = activity_fit_counts + [n_outer_activity]
+        inner_full_fit_counts = [
+            int(inner_row["inner_train_activity_supervised_windows"])
+            for inner_row in inner_rows
+        ]
+        outer_oof_fit_counts = [
+            int(fold["activity_supervised_fit_windows"])
+            for fold in outer_oof_summary["folds"]
+        ]
+        all_fit_counts = inner_oof_fit_counts + inner_full_fit_counts + outer_oof_fit_counts + [n_outer_activity]
         fold_min = min(all_fit_counts)
         min_activity_fit = fold_min if min_activity_fit is None else min(min_activity_fit, fold_min)
         max_activity_fit = max(max_activity_fit, max(all_fit_counts))
@@ -193,6 +208,11 @@ def validate_nested_split_plan(
         raise RuntimeError(f"Full LOSO split plan covers {len(fold_rows)} folds, expected 22.")
 
     candidates = trainer.make_param_grid(trainer_config, data["X_features"].shape[1])
+    post_keys = {"threshold", "median_filter_size"}
+    base_candidates = {
+        tuple(sorted((key, value) for key, value in candidate.items() if key not in post_keys))
+        for candidate in candidates
+    }
     n_outer = len(selected_subjects)
     cnn_fits_per_outer = (
         trainer_config.inner_folds * (trainer_config.oof_cnn_folds + 1)
@@ -210,7 +230,11 @@ def validate_nested_split_plan(
         "n_inner_activity_oof_splits_total": total_inner_oof_splits,
         "n_outer_activity_oof_splits_total": total_outer_oof_splits,
         "n_candidates_per_inner_fold": len(candidates),
-        "expected_svm_candidate_fits": total_inner_splits * len(candidates),
+        "n_full_hyperparameter_combinations_per_inner_fold": len(candidates),
+        "n_base_svm_parameter_sets_per_inner_fold": len(base_candidates),
+        "n_threshold_median_variants_per_base_svm": int(len(candidates) // max(1, len(base_candidates))),
+        "expected_inner_svm_model_fits": total_inner_splits * len(base_candidates),
+        "expected_inner_postprocessing_evaluations": total_inner_splits * len(candidates),
         "expected_outer_final_svm_fits": n_outer,
         "expected_activity_cnn_fits": n_outer * cnn_fits_per_outer,
         "cnn_epochs_per_fit": 25,
@@ -234,7 +258,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--inner-folds", type=int, default=3)
     parser.add_argument("--oof-cnn-folds", type=int, default=3)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--output-json", default="reports/preflight_nested_loso_v0_1_1.json")
+    parser.add_argument("--output-json", default="reports/preflight_nested_loso_v0_1_2.json")
     args = parser.parse_args(argv)
 
     if args.inner_folds < 2 or args.oof_cnn_folds < 2:

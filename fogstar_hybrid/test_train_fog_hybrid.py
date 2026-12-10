@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 from pathlib import Path
@@ -247,7 +247,7 @@ def test_empty_binary_metrics_has_complete_na_fields():
 def test_weighted_svm_is_default_param_grid():
     config = trainer.TrainerConfig()
     candidates = trainer.make_param_grid(config, n_features=944)
-    assert len(candidates) == 54
+    assert len(candidates) == 4050
     assert {item["class_weight"] for item in candidates} == {"balanced"}
 
 def test_small_nested_loso_integration(tmp_path):
@@ -291,3 +291,4 @@ def test_svc_probability_argument_is_not_explicitly_set():
     # Omitting the argument preserves the no-probability/decision_function path.
     source = Path(trainer.__file__).read_text(encoding="utf-8")
     assert not __import__("re").search(r"\bprobability\s*=", source)
+
