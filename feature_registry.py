@@ -814,12 +814,20 @@ def window_extra(signals, fs, config, channel_values):
 
     ater_selected = selected['ater']
     if ater_selected:
+        sensors_set = set(config['sensors'])
+        bilateral_ankles = ('AnkleL_Acc' in sensors_set and 'AnkleR_Acc' in sensors_set)
         for feature, band, key in [
             ('Ankle_Trunk_LogATER_Loco', 'Loco', 'Loco_Power'),
             ('Ankle_Trunk_LogATER_Freeze', 'Freeze', 'Freeze_Power'),
         ]:
             if feature in ater_selected:
-                ea = sum(channel_values[(ankle_s, a)][key] for a in AXES)
+                if bilateral_ankles:
+                    ea = 0.5 * (
+                        sum(channel_values[('AnkleL_Acc', a)][key] for a in AXES)
+                        + sum(channel_values[('AnkleR_Acc', a)][key] for a in AXES)
+                    )
+                else:
+                    ea = sum(channel_values[(ankle_s, a)][key] for a in AXES)
                 et = sum(channel_values[(trunk_s, a)][key] for a in AXES)
                 ep = o['ater_epsilon_g2']
                 out[feature] = float(np.log((ea + ep) / (et + ep)))
@@ -889,15 +897,11 @@ def window_extra(signals, fs, config, channel_values):
     apa_selected = selected['apa']
 
     if apa_selected:
-        ap = np.asarray(
-            signals['Trunk_Posture_Forward_mg'], dtype=float
-        )
-        vertical = np.asarray(
-            signals['Trunk_Posture_Vertical_mg'], dtype=float
-        )
-        lateral = np.asarray(
-            signals['Trunk_Posture_Lateral_mg'], dtype=float
-        )
+        cutoff = float(o['apa_gravity_cutoff_hz'])
+        sos_grav = signal.butter(2, cutoff, btype='lowpass', fs=fs, output='sos')
+        ap = signal.sosfiltfilt(sos_grav, np.asarray(signals['Trunk_Posture_Forward_mg'], dtype=float))
+        vertical = signal.sosfiltfilt(sos_grav, np.asarray(signals['Trunk_Posture_Vertical_mg'], dtype=float))
+        lateral = signal.sosfiltfilt(sos_grav, np.asarray(signals['Trunk_Posture_Lateral_mg'], dtype=float))
 
         denominator = np.sqrt(vertical**2 + lateral**2)
 

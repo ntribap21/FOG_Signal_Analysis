@@ -60,6 +60,27 @@ CHANNEL_BINDINGS_3POS = CHANNEL_BINDINGS_2POS + (
     ("Back_Gyro", "Lateral", "back_gyro_z", "gyro"),
 )
 
+FEATURE_SCHEMA_NAMES = {
+    "2pos": "FoG-STAR bilateral ankle 944 v1",
+    "3pos": "FoG-STAR 3-pos ankle-back 1434 v2.1",
+}
+EXPECTED_FEATURE_COUNTS = {"2pos": 944, "3pos": 1434}
+
+
+def _sensors_for_mode(sensor_mode: str) -> tuple[str, ...]:
+    if sensor_mode == "3pos":
+        return SENSORS_3POS
+    if sensor_mode == "2pos":
+        return SENSORS_2POS
+    raise ValueError(f"sensor_mode không hợp lệ: {sensor_mode!r}")
+
+
+def _bindings_for_mode(sensor_mode: str) -> tuple[tuple[str, str, str, str], ...]:
+    if sensor_mode == "3pos":
+        return CHANNEL_BINDINGS_3POS
+    if sensor_mode == "2pos":
+        return CHANNEL_BINDINGS_2POS
+    raise ValueError(f"sensor_mode không hợp lệ: {sensor_mode!r}")
 
 def _axis_feature_selection() -> list[str]:
     """Select all registry axis features, excluding D5 (not supported at N=120/db4)."""
@@ -72,27 +93,23 @@ def _axis_feature_selection() -> list[str]:
                 selected.append(name)
     return selected
 
-
-def build_feature_config() -> dict[str, Any]:
-    """Return the exact 944-feature configuration for bilateral ankles."""
+def build_feature_config(sensor_mode: str = "2pos") -> dict[str, Any]:
+    """Return deterministic feature configuration for 2pos (944) or 3pos (1434)."""
+    sensors = _sensors_for_mode(sensor_mode)
+    is_3pos = (sensor_mode == "3pos")
     windows = {
         "magnitude": list(fr.WINDOW_FEATURE_SECTIONS["MAGNITUDE FEATURES (per sensor)"]),
         "temporal": list(fr.WINDOW_FEATURE_SECTIONS["TEMPORAL FEATURES (per sensor / axis)"]),
         "corr": list(fr.WINDOW_FEATURE_SECTIONS["WITHIN-SENSOR AXIS CORRELATION"]),
         "crosscorr": list(fr.WINDOW_FEATURE_SECTIONS["BETWEEN-SENSOR CROSS-CORRELATION"]),
-        "ater": (list(fr.WINDOW_FEATURE_SECTIONS["ANKLE–TRUNK ENERGY RATIO (ATER)"])
-                if len(SENSORS) == 6 else []
-        ),  # Requires trunk/back; not available in the 12-channel ankle-only model.
+        "ater": list(fr.WINDOW_FEATURE_SECTIONS["ANKLE–TRUNK ENERGY RATIO (ATER)"]) if is_3pos else [],
         "cwt": list(fr.WINDOW_FEATURE_SECTIONS["CWT FEATURES (Forward / Anterior axis)"]),
         "rodriguez_window": list(fr.WINDOW_FEATURE_SECTIONS["RODRIGUEZ / AHLRICHS MULTI-AXIS FEATURES"]),
-        "apa": (
-            list(fr.WINDOW_FEATURE_SECTIONS["APA / TRUNK POSTURAL CONTEXT"])
-            if len(SENSORS) == 6 else []
-        ),  # Requires trunk posture channels.
-        "sensor_fusion": [],  # Tri-sensor features require a thigh sensor.
+        "apa": list(fr.WINDOW_FEATURE_SECTIONS["APA / TRUNK POSTURAL CONTEXT"]) if is_3pos else [],
+        "sensor_fusion": [],
     }
-    config: dict[str, Any] = {
-        "sensors": list(SENSORS),
+    return {
+        "sensors": list(sensors),
         "axes": list(AXES),
         "feature_options": {
             "axis_features": _axis_feature_selection(),
@@ -115,48 +132,54 @@ def build_feature_config() -> dict[str, Any]:
         "cfs_max_features": 30,
         "apa_gravity_cutoff_hz": 0.5,
     }
-    return config
 
 
-def feature_schema() -> tuple[dict[str, Any], list[str], list[str]]:
-    config = build_feature_config()
+def feature_schema(sensor_mode: str = "2pos") -> tuple[dict[str, Any], list[str], list[str]]:
+    config = build_feature_config(sensor_mode)
     opts = fr.options(config)
     config["feature_options"] = fr.serialize_options(opts)
     names = fr.feature_names(config)
-    if len(SENSORS) == 4 and len(names) != 944:
+    expected = EXPECTED_FEATURE_COUNTS[sensor_mode]
+    if len(names) != expected:
         raise RuntimeError(
-            f"Feature schema không còn đúng 944 cột: nhận được {len(names)}. "
-            "Kiểm tra feature_registry.py và lựa chọn feature."
+            f"Feature schema ({sensor_mode}) phải đúng {expected} cột: nhận được {len(names)}."
         )
     if len(names) != len(set(names)):
         raise RuntimeError("Feature schema có tên cột trùng lặp.")
     return config, names, list(opts["axis_features"])
 
 
-def feature_definition_rows(names: list[str]) -> list[dict[str, str]]:
+def feature_definition_rows(names: list[str], sensor_mode: str = "2pos") -> list[dict[str, str]]:
     """Attach provenance/group hints to every output feature column."""
     rows: list[dict[str, str]] = []
+    sensors = _sensors_for_mode(sensor_mode)
     sensor_units = {
         "AnkleL_Acc": "g", "AnkleR_Acc": "g", "Back_Acc": "g",
         "AnkleL_Gyro": "deg/s", "AnkleR_Gyro": "deg/s", "Back_Gyro": "deg/s",
     }
-    config = build_feature_config()
+    config = build_feature_config(sensor_mode)
     original_window_names = set(fr.window_names(config))
     window_names = {_output_feature_name(name) for name in original_window_names}
     axis_names = set(config["feature_options"]["axis_features"])
 
     for exported in [_output_feature_name(x) for x in names]:
-        sensor = next((s for s in SENSORS if exported.startswith(s + "_")), "")
+        sensor = next((s for s in sensors if exported.startswith(s + "_")), "")
         rest = exported[len(sensor) + 1:] if sensor else exported
         axis = ""
         feature = rest
         group = ""
         branch = "X_fog"
 
-        # Window-level features can also contain an axis token; identify them
-        # before parsing the per-axis registry features.
         if exported in window_names:
-            if "_Magnitude_" in exported:
+            if exported.startswith("Ankle_Trunk_LogATER_"):
+                group = "Ankle-Trunk Energy Ratio (ATER)"
+                sensor = "Ankle_Back"
+                branch = "X_fog"
+            elif exported.startswith("Trunk_Pitch_Proxy_"):
+                group = "APA / Trunk Postural Context"
+                sensor = "Back_Acc"
+                branch = "X_activity (gravity <=0.5 Hz)"
+            elif "_Magnitude_" in exported:
                 group = "Magnitude feature"
             elif "_Delta_" in exported or "_RMS_Trend_" in exported:
                 group = "Temporal feature"
@@ -190,7 +213,13 @@ def feature_definition_rows(names: list[str]) -> list[dict[str, str]]:
                 group = "Axis statistical/spectral feature"
 
         unit = sensor_units.get(sensor, "derived / dimensionless")
-        if feature.startswith("Wavelet_"):
+        if exported.startswith("Ankle_Trunk_LogATER_"):
+            unit = "log-ratio (dimensionless)"
+        elif exported == "Trunk_Pitch_Proxy_Slope_deg_s":
+            unit = "deg/s"
+        elif exported.startswith("Trunk_Pitch_Proxy_"):
+            unit = "deg"
+        elif feature.startswith("Wavelet_"):
             if feature.endswith("_Relative_Energy") or feature == "Wavelet_D3_D4_Energy_Ratio":
                 unit = "dimensionless"
             elif feature.endswith("_Energy"):
@@ -217,12 +246,12 @@ def feature_definition_rows(names: list[str]) -> list[dict[str, str]]:
         })
     return rows
 
-
-def _channel_index(channel_names: np.ndarray) -> dict[str, int]:
+def _channel_index(channel_names: np.ndarray, sensor_mode: str = "2pos") -> dict[str, int]:
+    bindings = _bindings_for_mode(sensor_mode)
     names = [str(x) for x in np.asarray(channel_names).tolist()]
     if len(names) != len(set(names)):
         raise ValueError("channel_names trong NPZ bị trùng.")
-    missing = [binding[2] for binding in CHANNEL_BINDINGS if binding[2] not in names]
+    missing = [binding[2] for binding in bindings if binding[2] not in names]
     if missing:
         raise ValueError(
             "NPZ thiếu kênh bắt buộc: " + ", ".join(missing) +
@@ -286,7 +315,7 @@ def _metadata_value(arrays: dict[str, np.ndarray], key: str, n: int, default: An
     return np.full(n, default)
 
 
-def _load_prepared_npz(path: Path) -> tuple[dict[str, np.ndarray], float, float]:
+def _load_prepared_npz(path: Path) -> tuple[dict[str, np.ndarray], float, float, str]:
     if not path.is_file():
         raise FileNotFoundError(f"Không tìm thấy NPZ: {path}")
     with np.load(path, allow_pickle=False) as z:
@@ -298,15 +327,10 @@ def _load_prepared_npz(path: Path) -> tuple[dict[str, np.ndarray], float, float]
         raise ValueError("NPZ thiếu arrays: " + ", ".join(missing))
     x_fog = np.asarray(arrays["X_fog"])
     x_activity = np.asarray(arrays["X_activity"])
-    global SENSORS, CHANNEL_BINDINGS
+
     if x_fog.ndim != 3 or x_fog.shape[1] != 120 or x_fog.shape[2] not in (12, 18):
         raise ValueError(f"X_fog phải có dạng (N,120,12) hoặc (N,120,18), nhận {x_fog.shape}.")
-    if x_fog.shape[2] == 18:
-        SENSORS = SENSORS_3POS
-        CHANNEL_BINDINGS = CHANNEL_BINDINGS_3POS
-    else:
-        SENSORS = SENSORS_2POS
-        CHANNEL_BINDINGS = CHANNEL_BINDINGS_2POS
+    sensor_mode = "3pos" if x_fog.shape[2] == 18 else "2pos"
     if x_activity.shape != x_fog.shape:
         raise ValueError(f"X_activity {x_activity.shape} không khớp X_fog {x_fog.shape}.")
     if not np.isfinite(x_fog).all() or not np.isfinite(x_activity).all():
@@ -344,8 +368,7 @@ def _load_prepared_npz(path: Path) -> tuple[dict[str, np.ndarray], float, float]
                 raise ValueError(f"Schema 944 yêu cầu overlap_pct=50; NPZ có {overlap_pct}.")
         except json.JSONDecodeError as exc:
             raise ValueError("config_json trong NPZ không hợp lệ.") from exc
-    return arrays, fs, 1.0
-
+    return arrays, fs, 1.0, sensor_mode
 
 def extract_one_window(
     x_fog: np.ndarray,
@@ -357,13 +380,14 @@ def extract_one_window(
     fs: float,
     history: list[tuple[float, dict[tuple[str, str], dict[str, float]]]],
     start_s: float,
+    sensor_mode: str = "2pos",
 ) -> tuple[np.ndarray, dict[tuple[str, str], dict[str, float]]]:
     """Calculate the 944 features for one window using the v5 registry."""
     signals: dict[str, np.ndarray] = {}
     channel_values: dict[tuple[str, str], dict[str, float]] = {}
     row_values: dict[str, float] = {}
 
-    for sensor, axis, channel, _modality in CHANNEL_BINDINGS:
+    for sensor, axis, channel, _modality in _bindings_for_mode(sensor_mode):
         idx = channel_index[channel]
         fog_signal = np.asarray(x_fog[:, idx], dtype=float)
         activity_signal = np.asarray(x_activity[:, idx], dtype=float)
@@ -385,7 +409,7 @@ def extract_one_window(
         channel_values[(sensor, axis)] = axis_values
         signals[f"{sensor}_{axis}_mg"] = fog_signal
 
-    if "back_acc_x" in channel_index:
+    if sensor_mode == "3pos":
         signals["Trunk_Posture_Forward_mg"] = np.asarray(x_activity[:, channel_index["back_acc_x"]], dtype=float)
         signals["Trunk_Posture_Vertical_mg"] = np.asarray(x_activity[:, channel_index["back_acc_y"]], dtype=float)
         signals["Trunk_Posture_Lateral_mg"] = np.asarray(x_activity[:, channel_index["back_acc_z"]], dtype=float)
@@ -423,16 +447,18 @@ def extract_dataset(
     output.parent.mkdir(parents=True, exist_ok=True)
 
     wavelet_info = _require_wavelets()
-    arrays, fs, _ = _load_prepared_npz(input_path)
+    arrays, fs, _, sensor_mode = _load_prepared_npz(input_path)
     n_total = int(arrays["X_fog"].shape[0])
     n = min(n_total, int(limit_windows)) if limit_windows is not None else n_total
     if n <= 0:
         raise ValueError("Không có window để trích xuất.")
-    config, names, axis_names = feature_schema()
+    config, names, axis_names = feature_schema(sensor_mode)
+    bindings = _bindings_for_mode(sensor_mode)
+    schema_name = FEATURE_SCHEMA_NAMES[sensor_mode]
     exported_names = [_output_feature_name(k) for k in names]
     if len(exported_names) != len(names) or len(set(exported_names)) != len(names):
         raise RuntimeError("Tên feature sau chuẩn hóa đơn vị không còn đúng 944 cột.")
-    channel_index = _channel_index(arrays["channel_names"])
+    channel_index = _channel_index(arrays["channel_names"], sensor_mode)
 
     engine = ProcessingEngine.__new__(ProcessingEngine)
     engine.feature_config = config
@@ -499,6 +525,7 @@ def extract_dataset(
         vec, current_values = extract_one_window(
             arrays["X_fog"][i], arrays["X_activity"][i], channel_index,
             config, names, engine, fs, history, current_start,
+            sensor_mode=sensor_mode,
         )
         feature_matrix[i] = vec.astype(np.float32)
         history.append((current_start, current_values))
@@ -576,7 +603,7 @@ def extract_dataset(
         "window_id": np.asarray(window_ids[:n]),
         "config_json": np.asarray(json.dumps({
             "extractor_version": EXTRACTOR_VERSION,
-            "feature_schema": FEATURE_SCHEMA_NAME,
+            "feature_schema": schema_name,
             "feature_count": len(exported_names),
             "feature_registry_version": getattr(fr, "RELEASE_VERSION", "unknown"),
             "fs_hz": fs,
@@ -607,15 +634,15 @@ def extract_dataset(
     np.savez_compressed(output_npz, **payload)
     if write_csv:
         output_frame.to_csv(output_csv, index=False, encoding="utf-8-sig")
-    pd.DataFrame(feature_definition_rows(names)).to_csv(schema_csv, index=False, encoding="utf-8-sig")
+    pd.DataFrame(feature_definition_rows(names, sensor_mode)).to_csv(schema_csv, index=False, encoding="utf-8-sig")
 
     feature_groups: dict[str, int] = {}
-    for definition in feature_definition_rows(names):
+    for definition in feature_definition_rows(names, sensor_mode):
         group = definition["Feature_Group"]
         feature_groups[group] = feature_groups.get(group, 0) + 1
     summary = {
         "extractor_version": EXTRACTOR_VERSION,
-        "feature_schema": FEATURE_SCHEMA_NAME,
+        "feature_schema": schema_name,
         "input_npz": str(input_path),
         "input_sha256": hashlib.sha256(input_path.read_bytes()).hexdigest(),
         "n_windows_input": n_total,
@@ -629,8 +656,8 @@ def extract_dataset(
         "n_subjects": int(pd.Series(subject[:n]).nunique()),
         "n_features": len(exported_names),
         "axis_features_per_channel": len(axis_names),
-        "axis_feature_total": len(axis_names) * len(CHANNEL_BINDINGS),
-        "channel_count": len(CHANNEL_BINDINGS),
+        "axis_feature_total": len(axis_names) * len(bindings),
+        "channel_count": len(bindings),
         "window_feature_count": len(fr.window_names(config)),
         "feature_group_counts": feature_groups,
         "wavelet_info": wavelet_info,
@@ -679,6 +706,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--progress-every", type=int, default=100)
     parser.add_argument("--no-csv", action="store_true", help="Write NPZ+summary only")
     parser.add_argument("--show-schema", action="store_true", help="Print feature count and names without extracting")
+    parser.add_argument("--sensor-mode", choices=["2pos", "3pos"], default="2pos", help="Sensor mode used with --show-schema (default: 2pos)")
     return parser
 
 
@@ -686,13 +714,15 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.show_schema:
-            config, names, axis_names = feature_schema()
+            config, names, axis_names = feature_schema(args.sensor_mode)
+            bindings = _bindings_for_mode(args.sensor_mode)
             print(json.dumps({
-                "schema": FEATURE_SCHEMA_NAME,
+                "sensor_mode": args.sensor_mode,
+                "schema": FEATURE_SCHEMA_NAMES[args.sensor_mode],
                 "feature_count": len(names),
                 "axis_features_per_channel": len(axis_names),
-                "axis_feature_total": len(axis_names) * len(CHANNEL_BINDINGS),
-                "window_feature_total": len(names) - len(axis_names) * len(CHANNEL_BINDINGS),
+                "axis_feature_total": len(axis_names) * len(bindings),
+                "window_feature_total": len(names) - len(axis_names) * len(bindings),
                 "feature_names": [_output_feature_name(x) for x in names],
             }, ensure_ascii=False, indent=2))
             return 0
