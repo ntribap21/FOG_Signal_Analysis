@@ -119,7 +119,7 @@ class TrainerConfig:
     margin_threshold_grid: tuple[float, ...] = (-0.5, -0.25, -0.15, 0.0, 0.15, 0.25, 0.5)
     prob_threshold_grid: tuple[float, ...] = (0.3, 0.4, 0.5, 0.6, 0.7)
     threshold_grid: tuple[float, ...] | None = None
-    median_filter_grid: tuple[int, ...] = (1, 3, 5)
+    median_filter_grid: tuple[int, ...] = (1, 3, 5, 7)
     custom_fog_weight_ratio: float = 2.0
     svm_cache_size_mb: float = 1024.0
     step_fallback_sec: float = 1.0
@@ -127,6 +127,9 @@ class TrainerConfig:
     normalize_fusion_blocks: bool = True
     calibration_mode: str = "auto"
     oof_calibration_folds: int = 3
+    causal_smooth_window: int = 3
+    hysteresis_margin: float = 0.15
+    causal_confirm_windows: int = 2
 
 
 class ActivityCNN(nn.Module):
@@ -249,7 +252,8 @@ def load_frozen_dataset(
     expected_n_features = 1434 if is_3pos else 944
     expected_channels = np.asarray(CHANNELS_3POS if is_3pos else CHANNELS_2POS, dtype=str)
 
-    if require_canonical_shape:
+    is_canonical_2pos = (dataset_version == SUPPORTED_DATASET_VERSION)
+    if require_canonical_shape and is_canonical_2pos:
         expected_subjects = {f"S{i:02d}" for i in range(1, 23)}
         actual_subjects = set(subjects.tolist())
         if (
@@ -514,7 +518,7 @@ def load_frozen_dataset(
                 f"Episode sensor-availability mismatch for {key}: "
                 f"manifest={episode_audit[key]}, reconstructed={actual}."
             )
-    if require_canonical_shape and len(derived_events) != 101:
+    if require_canonical_shape and (dataset_version == SUPPORTED_DATASET_VERSION) and len(derived_events) != 101:
         raise ValueError(f"Canonical dataset phải có 101 ground-truth episodes, nhận {len(derived_events)}.")
     if require_canonical_shape and (dataset_version == SUPPORTED_DATASET_VERSION):
         expected_episode_counts = {
@@ -1113,6 +1117,134 @@ def apply_segment_median_filter(
             run = pred[run_pos]
             out[run_pos] = scipy_median_filter(run, size=size, mode="nearest").astype(np.int8)
     return out
+
+
+
+
+def compute_offline_lookahead_delay_sec(median_filter_size: int, step_sec: float = 1.0) -> float:
+    """Algorithmic look-ahead delay ((k - 1) // 2 * step_sec) for symmetric non-causal median filter."""
+    k = int(median_filter_size)
+    if k <= 1:
+        return 0.0
+    return float(((k - 1) // 2) * float(step_sec))
+
+
+def apply_causal_realtime_postprocessing(
+    decision_signal: np.ndarray,
+    indices: np.ndarray,
+    data: dict[str, Any],
+    *,
+    high_threshold: float,
+    hysteresis_margin: float = 0.15,
+    causal_smooth_window: int = 3,
+    confirm_consecutive: int = 2,
+    expected_step_sec: float = 1.0,
+) -> np.ndarray:
+    """Strictly causal real-time post-processing within continuous subject/recording/segment runs."""
+    sig = np.asarray(decision_signal, dtype=float).reshape(-1)
+    idx = np.asarray(indices, dtype=int).reshape(-1)
+    if sig.size != idx.size:
+        raise ValueError("decision_signal v? indices ph?i c? c?ng chi?u d?i.")
+    out = np.zeros(sig.size, dtype=np.int8)
+    if sig.size == 0:
+        return out
+
+    low_threshold = float(high_threshold) - max(0.0, float(hysteresis_margin))
+    smooth_w = max(1, int(causal_smooth_window))
+    req_consec = max(1, int(confirm_consecutive))
+
+    rows = pd.DataFrame({
+        "position": np.arange(len(idx), dtype=int),
+        "subject": np.asarray(data["subject_id"])[idx].astype(str),
+        "recording": np.asarray(data["recording_id"])[idx].astype(str),
+        "segment": np.asarray(data["segment_id"])[idx].astype(int),
+        "start": np.asarray(data["window_start_s"])[idx].astype(float),
+    })
+
+    for _, group in rows.groupby(["subject", "recording", "segment"], sort=False):
+        group = group.sort_values("start", kind="stable")
+        positions = group["position"].to_numpy(dtype=int)
+        starts = group["start"].to_numpy(dtype=float)
+        if len(positions) == 0:
+            continue
+        if len(positions) == 1:
+            boundaries = [0, 1]
+        else:
+            deltas = np.diff(starts)
+            positive = deltas[deltas > 1e-8]
+            observed_step = float(np.min(positive)) if positive.size else float(expected_step_sec)
+            nominal_step = min(observed_step, float(expected_step_sec)) if expected_step_sec > 0 else observed_step
+            split_points = (np.flatnonzero(deltas > nominal_step * 1.5 + 1e-6) + 1).tolist()
+            boundaries = [0, *split_points, len(positions)]
+
+        for left, right in zip(boundaries[:-1], boundaries[1:]):
+            run_pos = positions[left:right]
+            run_sig = sig[run_pos]
+            hyst_state = 0
+            consec_count = 0
+            for t in range(len(run_pos)):
+                w_start = max(0, t - smooth_w + 1)
+                causal_val = float(np.median(run_sig[w_start : t + 1]))
+                if hyst_state == 0:
+                    if causal_val > float(high_threshold):
+                        hyst_state = 1
+                else:
+                    if causal_val <= low_threshold:
+                        hyst_state = 0
+                if hyst_state == 1:
+                    consec_count += 1
+                else:
+                    consec_count = 0
+                out[run_pos[t]] = 1 if consec_count >= req_consec else 0
+    return out
+
+
+def measure_realtime_inference_latency(
+    final_cnn: ActivityCNN,
+    X_activity_test: np.ndarray,
+    X_features_test: np.ndarray,
+    channel_mean: np.ndarray,
+    channel_std: np.ndarray,
+    imputer: SimpleImputer,
+    scaler: StandardScaler,
+    selected_idx: np.ndarray,
+    cfs_scale: float,
+    act_scale: float,
+    alpha: float,
+    svm: SVC,
+    score_scale: float,
+    *,
+    device: torch.device,
+    max_samples: int = 64,
+) -> dict[str, float | None]:
+    """Measure single-window end-to-end inference latency (ms/window) on outer test windows."""
+    n_avail = int(len(X_activity_test))
+    if n_avail == 0:
+        return {"n_benchmarked_windows": 0, "mean_ms": None, "p95_ms": None, "max_ms": None}
+    n_eval = min(n_avail, max(1, int(max_samples)))
+    latencies_ms: list[float] = []
+    final_cnn.eval()
+    with torch.no_grad():
+        for i in range(n_eval):
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            t0 = time.perf_counter()
+            x_act = ((X_activity_test[i : i + 1] - channel_mean[None, None, :]) / channel_std[None, None, :]).transpose(0, 2, 1)
+            xb = torch.from_numpy(np.ascontiguousarray(x_act, dtype=np.float32)).to(device)
+            p_act = torch.softmax(final_cnn(xb), dim=1).cpu().numpy()
+            x_feat = scaler.transform(imputer.transform(X_features_test[i : i + 1]))[:, selected_idx]
+            x_fus = np.concatenate([x_feat / cfs_scale, alpha * (p_act / act_scale)], axis=1)
+            _ = float(svm.decision_function(x_fus)[0]) / score_scale
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+    arr = np.asarray(latencies_ms, dtype=float)
+    return {
+        "n_benchmarked_windows": int(n_eval),
+        "mean_ms": float(np.mean(arr)),
+        "p95_ms": float(np.percentile(arr, 95)),
+        "max_ms": float(np.max(arr)),
+    }
 
 
 def parse_odd_int_grid(text: str, *, name: str) -> tuple[int, ...]:
@@ -1856,12 +1988,43 @@ def fit_outer_model(
             raw_predictions, outer_test_valid_idx, data, int(params["median_filter_size"]),
             expected_step_sec=trainer_config.step_fallback_sec,
         )
+        causal_predictions = apply_causal_realtime_postprocessing(
+            decision_signal_test,
+            outer_test_valid_idx,
+            data,
+            high_threshold=applied_threshold,
+            hysteresis_margin=float(getattr(trainer_config, "hysteresis_margin", 0.15)),
+            causal_smooth_window=int(getattr(trainer_config, "causal_smooth_window", 3)),
+            confirm_consecutive=int(getattr(trainer_config, "causal_confirm_windows", 2)),
+            expected_step_sec=trainer_config.step_fallback_sec,
+        )
     else:
         scores = np.empty(0, dtype=float)
         normalized_scores = np.empty(0, dtype=float)
         decision_signal_test = np.empty(0, dtype=float)
         raw_predictions = np.empty(0, dtype=np.int8)
         predictions = np.empty(0, dtype=np.int8)
+        causal_predictions = np.empty(0, dtype=np.int8)
+
+    lookahead_delay_s = compute_offline_lookahead_delay_sec(
+        int(params["median_filter_size"]), step_sec=trainer_config.step_fallback_sec
+    )
+    latency_stats = measure_realtime_inference_latency(
+        final_cnn,
+        data["X_activity"][outer_test_valid_idx],
+        data["X_features"][outer_test_valid_idx],
+        channel_mean,
+        channel_std,
+        imputer,
+        scaler,
+        selected,
+        cfs_scale,
+        act_scale,
+        alpha,
+        svm,
+        score_scale,
+        device=device,
+    )
 
     model_dir = output_dir / "models"
     model_dir.mkdir(parents=True, exist_ok=True)
@@ -1920,6 +2083,9 @@ def fit_outer_model(
         "activity_final_fit": final_cnn_meta,
         "activity_oof_fits": oof_meta,
         "model_joblib": str(model_prefix.with_suffix(".joblib")),
+        "offline_lookahead_delay_s": float(lookahead_delay_s),
+        "causal_predictions": causal_predictions,
+        "realtime_inference_latency_ms": latency_stats,
         "model_activity_cnn": str(cnn_checkpoint_path),
     }
     del final_cnn
@@ -2109,7 +2275,21 @@ def run_training(
         metrics = binary_metrics(y_test, predictions, scores)
         hours = monitored_hours(test_valid_idx, data, fallback_step=trainer_config.step_fallback_sec)
         metrics["false_positives_per_hour"] = metrics["fp"] / hours if hours > 0 else None
+        causal_pred = np.asarray(model_meta.get("causal_predictions", predictions), dtype=np.int8)
+        causal_m = binary_metrics(y_test, causal_pred, scores)
+        lat_info = model_meta.get("realtime_inference_latency_ms") or {}
         metrics.update({
+            "offline_lookahead_delay_s": float(model_meta.get("offline_lookahead_delay_s", 0.0)),
+            "causal_sensitivity": causal_m["sensitivity"],
+            "causal_specificity": causal_m["specificity"],
+            "causal_geometric_mean": causal_m["geometric_mean"],
+            "causal_f1": causal_m["f1"],
+            "causal_tp": causal_m["tp"],
+            "causal_tn": causal_m["tn"],
+            "causal_fp": causal_m["fp"],
+            "causal_fn": causal_m["fn"],
+            "realtime_latency_mean_ms": lat_info.get("mean_ms"),
+            "realtime_latency_p95_ms": lat_info.get("p95_ms"),
             "outer_fold": fold_no,
             "held_out_subject": subject,
             "n_test_all_windows": int(len(test_all_idx)),
@@ -2127,7 +2307,7 @@ def run_training(
             "calibration_metadata": model_meta.get("calibration_metadata"),
             "fusion_cfs_block_scale": model_meta.get("fusion_cfs_block_scale"),
             "fusion_activity_block_scale": model_meta.get("fusion_activity_block_scale"),
-            "model_metadata": {k: v for k, v in model_meta.items() if k != "decision_signal_test"},
+            "model_metadata": {k: v for k, v in model_meta.items() if k not in {"decision_signal_test", "causal_predictions"}},
             "inner_tuning_csv": str(best_params_path),
             "elapsed_seconds": float(time.time() - fold_start),
         })
@@ -2162,6 +2342,9 @@ def run_training(
             "median_filter_size": int(best_params["median_filter_size"]),
             "y_pred_raw": -1,
             "y_pred": -1,
+            "y_pred_causal": -1,
+            "offline_lookahead_delay_s": np.nan,
+            "offline_effective_alert_time_s": np.nan,
             "activity_eval_mask": data["activity_supervision_mask"][test_all_idx] & data["sensor_valid_mask"][test_all_idx],
             "activity_true_code": np.where(
                 data["activity_supervision_mask"][test_all_idx] & data["sensor_valid_mask"][test_all_idx],
@@ -2182,6 +2365,12 @@ def run_training(
         row_frame.loc[local_positions, "decision_score_scale"] = model_meta["decision_score_scale_training_median_abs"]
         row_frame.loc[local_positions, "y_pred_raw"] = raw_predictions
         row_frame.loc[local_positions, "y_pred"] = predictions
+        row_frame.loc[local_positions, "y_pred_causal"] = causal_pred
+        delay_s = float(model_meta.get("offline_lookahead_delay_s", 0.0))
+        row_frame.loc[local_positions, "offline_lookahead_delay_s"] = delay_s
+        row_frame.loc[local_positions, "offline_effective_alert_time_s"] = (
+            row_frame.loc[local_positions, "window_available_time_s"].to_numpy(dtype=float) + delay_s
+        )
         row_frame.loc[local_positions, "activity_pred_code"] = np.argmax(p_activity_test, axis=1) + 1
         for class_idx in range(7):
             row_frame.loc[local_positions, f"activity_prob_{class_idx + 1}"] = p_activity_test[:, class_idx]
@@ -2312,6 +2501,29 @@ def run_training(
             "n_subjects_with_activity_eval": int(activity_branch_df["top1_accuracy"].notna().sum()) if len(activity_branch_df) else 0,
         },
         "event_metrics": event_metrics_summary,
+        "offline_postprocessing_summary": {
+            "median_filter_grid": list(trainer_config.median_filter_grid),
+            "mean_offline_lookahead_delay_s": float(np.mean([x["offline_lookahead_delay_s"] for x in fold_metrics])) if fold_metrics else 0.0,
+        },
+        "causal_realtime_summary": {
+            "causal_smooth_window": int(getattr(trainer_config, "causal_smooth_window", 3)),
+            "hysteresis_margin": float(getattr(trainer_config, "hysteresis_margin", 0.15)),
+            "causal_confirm_windows": int(getattr(trainer_config, "causal_confirm_windows", 2)),
+            "pooled_window_metrics": pooled_metrics_from_counts(
+                tp=sum(int(x["causal_tp"]) for x in fold_metrics),
+                tn=sum(int(x["causal_tn"]) for x in fold_metrics),
+                fp=sum(int(x["causal_fp"]) for x in fold_metrics),
+                fn=sum(int(x["causal_fn"]) for x in fold_metrics),
+            ),
+            "mean_inference_latency_ms_per_window": (
+                float(np.mean([x["realtime_latency_mean_ms"] for x in fold_metrics if x["realtime_latency_mean_ms"] is not None]))
+                if any(x["realtime_latency_mean_ms"] is not None for x in fold_metrics) else None
+            ),
+            "p95_inference_latency_ms_per_window": (
+                float(np.mean([x["realtime_latency_p95_ms"] for x in fold_metrics if x["realtime_latency_p95_ms"] is not None]))
+                if any(x["realtime_latency_p95_ms"] is not None for x in fold_metrics) else None
+            ),
+        },
         "cnn_config": asdict(cnn_config),
         "trainer_config": asdict(trainer_config),
         "threshold_policy": "Per-outer-fold threshold selected only from inner subject-wise CV, applied to SVC margins normalized by the median absolute training decision score; this is not probability calibration.",
@@ -2473,8 +2685,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Nested subject-wise LOSO trainer: 1D-CNN Activity + 944 handcrafted features + CFS + Weighted SVM-RBF."
     )
-    parser.add_argument("--dataset", required=True, help="Frozen NPZ v1.0.2 created by freeze_sensor_quality_dataset.py")
-    parser.add_argument("--expected-sha256", default=CANONICAL_FROZEN_SHA256, help="Expected SHA-256 of the frozen v1.0.2 artifact; use empty string to disable strict hash check")
+    parser.add_argument("--dataset", required=True, help="Frozen NPZ (v1.0.2 12-ch or 3pos-v2.0.0 18-ch)")
+    parser.add_argument(
+        "--sensor-mode",
+        choices=["auto", "2pos", "3pos"],
+        default="auto",
+        help="Chế độ cảm biến: 2pos (12 kênh ankleL+ankleR), 3pos (18 kênh ankleL+ankleR+back), hoặc auto",
+    )
+    parser.add_argument("--expected-sha256", default=CANONICAL_FROZEN_SHA256, help="Expected SHA-256 of the frozen artifact; tự động bỏ qua hash v1.0.2 khi --sensor-mode 3pos")
     parser.add_argument("--output", default="reports/train_fog_hybrid_v0_1_3", help="Output directory")
     parser.add_argument("--inner-folds", type=int, default=3)
     parser.add_argument("--oof-cnn-folds", type=int, default=3)
@@ -2497,7 +2715,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--oof-calibration-folds", type=int, default=3, help="Group CV folds for leakage-free OOF SVM calibration scores")
     parser.add_argument("--no-subject-balanced-cnn", action="store_true", help="Disable inverse subject-count weighting in CNN Activity loss")
     parser.add_argument("--no-block-norm", action="store_true", help="Disable training-only L2 block normalization between X_CFS and P_activity")
-    parser.add_argument("--median-filter-grid", default="1,3,5", help="Odd median-filter window sizes; 1 disables filtering")
+    parser.add_argument("--median-filter-grid", default="1,3,5,7", help="Odd median-filter window sizes (1,3,5,7); 1 disables filtering")
+    parser.add_argument("--causal-smooth-window", type=int, default=3, help="Trailing causal median window for Stage 5B real-time evaluation")
+    parser.add_argument("--hysteresis-margin", type=float, default=0.15, help="Hysteresis exit margin below high threshold for Stage 5B")
+    parser.add_argument("--causal-confirm-windows", type=int, default=2, help="Consecutive positive windows required to trigger Stage 5B alarm")
     parser.add_argument("--custom-fog-weight-ratio", type=float, default=2.0, help="Positive class (FOG) weight ratio when class-weight=custom")
     parser.add_argument("--svm-cache-size-mb", type=float, default=1024.0)
     parser.add_argument("--step-fallback-sec", type=float, default=1.0)
@@ -2515,10 +2736,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.svm_cache_size_mb <= 0 or args.step_fallback_sec <= 0:
         raise SystemExit("SVM cache v? step fallback ph?i >0.")
 
+    if args.sensor_mode == "3pos":
+        expected_ver = SUPPORTED_DATASET_VERSION_3POS
+        expected_sha = None if args.expected_sha256 == CANONICAL_FROZEN_SHA256 else (args.expected_sha256 or None)
+        require_canonical = False
+    elif args.sensor_mode == "2pos":
+        expected_ver = SUPPORTED_DATASET_VERSION
+        expected_sha = args.expected_sha256 or None
+        require_canonical = True
+    else:  # auto
+        expected_ver = SUPPORTED_DATASET_VERSION
+        expected_sha = None if args.expected_sha256 == "" else (args.expected_sha256 or None)
+        require_canonical = (expected_sha == CANONICAL_FROZEN_SHA256)
+
     data = load_frozen_dataset(
         args.dataset,
-        expected_sha256=(args.expected_sha256 or None),
-        require_canonical_shape=True,
+        expected_dataset_version=expected_ver,
+        expected_sha256=expected_sha,
+        require_canonical_shape=require_canonical,
     )
     trainer_cfg = TrainerConfig(
         inner_folds=args.inner_folds,
@@ -2536,6 +2771,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         custom_fog_weight_ratio=args.custom_fog_weight_ratio,
         svm_cache_size_mb=args.svm_cache_size_mb,
         step_fallback_sec=args.step_fallback_sec,
+        causal_smooth_window=args.causal_smooth_window,
+        hysteresis_margin=args.hysteresis_margin,
+        causal_confirm_windows=args.causal_confirm_windows,
         normalize_fusion_blocks=not args.no_block_norm,
         calibration_mode=args.calibration_mode,
         oof_calibration_folds=args.oof_calibration_folds,

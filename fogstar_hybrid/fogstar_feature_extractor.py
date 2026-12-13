@@ -32,7 +32,9 @@ except Exception as exc:  # pragma: no cover - reported by CLI
 EXTRACTOR_VERSION = "fogstar-feature-extractor-0.3.0"
 FEATURE_SCHEMA_NAME = "FoG-STAR bilateral ankle 944 v1"
 DEFAULT_FS = 60.0
-SENSORS = ("AnkleL_Acc", "AnkleL_Gyro", "AnkleR_Acc", "AnkleR_Gyro")
+SENSORS_2POS = ("AnkleL_Acc", "AnkleL_Gyro", "AnkleR_Acc", "AnkleR_Gyro")
+SENSORS_3POS = SENSORS_2POS + ("Back_Acc", "Back_Gyro")
+SENSORS = SENSORS_2POS
 AXES = ("Forward", "Vertical", "Lateral")
 CHANNEL_BINDINGS = (
     ("AnkleL_Acc", "Forward", "ankleL_acc_x", "acc"),
@@ -47,6 +49,15 @@ CHANNEL_BINDINGS = (
     ("AnkleR_Gyro", "Forward", "ankleR_gyro_x", "gyro"),
     ("AnkleR_Gyro", "Vertical", "ankleR_gyro_y", "gyro"),
     ("AnkleR_Gyro", "Lateral", "ankleR_gyro_z", "gyro"),
+)
+CHANNEL_BINDINGS_2POS = CHANNEL_BINDINGS
+CHANNEL_BINDINGS_3POS = CHANNEL_BINDINGS_2POS + (
+    ("Back_Acc", "Forward", "back_acc_x", "acc"),
+    ("Back_Acc", "Vertical", "back_acc_y", "acc"),
+    ("Back_Acc", "Lateral", "back_acc_z", "acc"),
+    ("Back_Gyro", "Forward", "back_gyro_x", "gyro"),
+    ("Back_Gyro", "Vertical", "back_gyro_y", "gyro"),
+    ("Back_Gyro", "Lateral", "back_gyro_z", "gyro"),
 )
 
 
@@ -107,7 +118,7 @@ def feature_schema() -> tuple[dict[str, Any], list[str], list[str]]:
     opts = fr.options(config)
     config["feature_options"] = fr.serialize_options(opts)
     names = fr.feature_names(config)
-    if len(names) != 944:
+    if len(SENSORS) == 4 and len(names) != 944:
         raise RuntimeError(
             f"Feature schema không còn đúng 944 cột: nhận được {len(names)}. "
             "Kiểm tra feature_registry.py và lựa chọn feature."
@@ -121,8 +132,8 @@ def feature_definition_rows(names: list[str]) -> list[dict[str, str]]:
     """Attach provenance/group hints to every output feature column."""
     rows: list[dict[str, str]] = []
     sensor_units = {
-        "AnkleL_Acc": "g", "AnkleR_Acc": "g",
-        "AnkleL_Gyro": "deg/s", "AnkleR_Gyro": "deg/s",
+        "AnkleL_Acc": "g", "AnkleR_Acc": "g", "Back_Acc": "g",
+        "AnkleL_Gyro": "deg/s", "AnkleR_Gyro": "deg/s", "Back_Gyro": "deg/s",
     }
     config = build_feature_config()
     original_window_names = set(fr.window_names(config))
@@ -239,7 +250,7 @@ def _freq_std_low_from_activity(x: np.ndarray, fs: float) -> float:
 
 def _output_feature_name(name: str) -> str:
     """Clarify derivative units for Gyroscope temporal features without changing count."""
-    if name.startswith(("AnkleL_Gyro_", "AnkleR_Gyro_")) and name.endswith("_RMS_Trend_g_s"):
+    if name.startswith(("AnkleL_Gyro_", "AnkleR_Gyro_", "Back_Gyro_")) and name.endswith("_RMS_Trend_g_s"):
         return name[:-len("RMS_Trend_g_s")] + "RMS_Trend_deg_s2"
     return name
 
@@ -282,8 +293,15 @@ def _load_prepared_npz(path: Path) -> tuple[dict[str, np.ndarray], float, float]
         raise ValueError("NPZ thiếu arrays: " + ", ".join(missing))
     x_fog = np.asarray(arrays["X_fog"])
     x_activity = np.asarray(arrays["X_activity"])
-    if x_fog.ndim != 3 or x_fog.shape[1:] != (120, 12):
-        raise ValueError(f"X_fog phải có dạng (N,120,12), nhận {x_fog.shape}.")
+    global SENSORS, CHANNEL_BINDINGS
+    if x_fog.ndim != 3 or x_fog.shape[1] != 120 or x_fog.shape[2] not in (12, 18):
+        raise ValueError(f"X_fog phải có dạng (N,120,12) hoặc (N,120,18), nhận {x_fog.shape}.")
+    if x_fog.shape[2] == 18:
+        SENSORS = SENSORS_3POS
+        CHANNEL_BINDINGS = CHANNEL_BINDINGS_3POS
+    else:
+        SENSORS = SENSORS_2POS
+        CHANNEL_BINDINGS = CHANNEL_BINDINGS_2POS
     if x_activity.shape != x_fog.shape:
         raise ValueError(f"X_activity {x_activity.shape} không khớp X_fog {x_fog.shape}.")
     if not np.isfinite(x_fog).all() or not np.isfinite(x_activity).all():
@@ -402,7 +420,7 @@ def extract_dataset(
         raise ValueError("Không có window để trích xuất.")
     config, names, axis_names = feature_schema()
     exported_names = [_output_feature_name(k) for k in names]
-    if len(exported_names) != 944 or len(set(exported_names)) != 944:
+    if len(exported_names) != len(names) or len(set(exported_names)) != len(names):
         raise RuntimeError("Tên feature sau chuẩn hóa đơn vị không còn đúng 944 cột.")
     channel_index = _channel_index(arrays["channel_names"])
 
@@ -447,7 +465,7 @@ def extract_dataset(
     if activity_target.ndim != 2 or activity_target.shape[1] != 7:
         raise ValueError("activity_target phải có dạng (N,7).")
 
-    feature_matrix = np.full((n, 944), np.nan, dtype=np.float32)
+    feature_matrix = np.full((n, len(names)), np.nan, dtype=np.float32)
     metadata_rows: list[dict[str, Any]] = []
     history: list[tuple[float, dict[tuple[str, str], dict[str, float]]]] = []
     previous_group_key: tuple[str, str, int, int, int] | None = None
@@ -549,7 +567,7 @@ def extract_dataset(
         "config_json": np.asarray(json.dumps({
             "extractor_version": EXTRACTOR_VERSION,
             "feature_schema": FEATURE_SCHEMA_NAME,
-            "feature_count": 944,
+            "feature_count": len(exported_names),
             "feature_registry_version": getattr(fr, "RELEASE_VERSION", "unknown"),
             "fs_hz": fs,
             "wavelet": "db4",
@@ -599,10 +617,10 @@ def extract_dataset(
         "n_activity_zero_samples_in_windows": int(activity_zero_count[:n].sum()),
         "n_activity_missing_samples_in_windows": int(activity_missing_count[:n].sum()),
         "n_subjects": int(pd.Series(subject[:n]).nunique()),
-        "n_features": 944,
+        "n_features": len(exported_names),
         "axis_features_per_channel": len(axis_names),
-        "axis_feature_total": len(axis_names) * 12,
-        "channel_count": 12,
+        "axis_feature_total": len(axis_names) * len(CHANNEL_BINDINGS),
+        "channel_count": len(CHANNEL_BINDINGS),
         "window_feature_count": len(fr.window_names(config)),
         "feature_group_counts": feature_groups,
         "wavelet_info": wavelet_info,
@@ -663,8 +681,8 @@ def main(argv: list[str] | None = None) -> int:
                 "schema": FEATURE_SCHEMA_NAME,
                 "feature_count": len(names),
                 "axis_features_per_channel": len(axis_names),
-                "axis_feature_total": len(axis_names) * 12,
-                "window_feature_total": len(names) - len(axis_names) * 12,
+                "axis_feature_total": len(axis_names) * len(CHANNEL_BINDINGS),
+                "window_feature_total": len(names) - len(axis_names) * len(CHANNEL_BINDINGS),
                 "feature_names": [_output_feature_name(x) for x in names],
             }, ensure_ascii=False, indent=2))
             return 0

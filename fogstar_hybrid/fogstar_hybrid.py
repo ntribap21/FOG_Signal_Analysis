@@ -34,15 +34,21 @@ DEFAULT_MIN_LABEL_COVERAGE = 0.90
 DEFAULT_ACTIVITY_MIN_TRAIN_COVERAGE = 0.80
 DEFAULT_ACTIVITY_PARTIAL_COVERAGE = 0.50
 
-POSITIONS = ("ankleL", "ankleR")
+POSITIONS_2POS = ("ankleL", "ankleR")
+POSITIONS_3POS = ("ankleL", "ankleR", "back")
+POSITIONS = POSITIONS_2POS
 MODALITIES = ("acc", "gyro")
 AXES = ("x", "y", "z")
-CHANNELS = tuple(
-    f"{position}_{modality}_{axis}"
-    for position in POSITIONS
-    for modality in MODALITIES
-    for axis in AXES
-)
+
+def build_channels(positions: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(
+        f"{position}_{modality}_{axis}"
+        for position in positions
+        for modality in MODALITIES
+        for axis in AXES
+    )
+
+CHANNELS = build_channels(POSITIONS_2POS)
 ACTIVITY_CODES = tuple(range(1, 8))
 ACTIVITY_NAMES = (
     "Walking",
@@ -93,6 +99,13 @@ class PreparationConfig:
     fog_bandpass_low_hz: float = 0.5
     fog_bandpass_high_hz: float = 20.0
     filter_order: int = 4
+    sensor_mode: str = "2pos"
+
+    @property
+    def channels(self) -> tuple[str, ...]:
+        if self.sensor_mode == "3pos":
+            return build_channels(POSITIONS_3POS)
+        return build_channels(POSITIONS_2POS)
 
     def validate(self) -> None:
         if self.fs <= 0:
@@ -152,18 +165,19 @@ def _channel_column_candidates(channel: str) -> tuple[str, ...]:
     per-recording exports instead use AnkleL_Acc_Forward_mg naming.
     """
     position, modality, axis = channel.split("_")
-    position_name = {"ankleL": "AnkleL", "ankleR": "AnkleR"}[position]
+    position_aliases = {
+        "ankleL": ("AnkleL",),
+        "ankleR": ("AnkleR",),
+        "back": ("Back", "LowerBack", "Trunk"),
+    }[position]
     modality_name = {"acc": "Acc", "gyro": "Gyro"}[modality]
     axis_name = {"x": "Forward", "y": "Vertical", "z": "Lateral"}[axis]
-    # Canonical FoG-STAR columns use acc in g and gyro in deg/s. Some
-    # recording-level derivative exports suffix every sensor channel with
-    # `_mg`, but the values are milli-scaled for BOTH modalities. The scale
-    # conversion is applied separately by _channel_scale_factor().
     candidates = [channel]
     suffixes = ("_mg", "_g", "") if modality == "acc" else ("_mg", "_deg_s", "_dps", "")
-    for suffix in suffixes:
-        candidates.append(f"{position_name}_{modality_name}_{axis_name}{suffix}")
-    candidates.append(f"{position_name}_{modality_name}_{axis}")
+    for pos_name in position_aliases:
+        for suffix in suffixes:
+            candidates.append(f"{pos_name}_{modality_name}_{axis_name}{suffix}")
+        candidates.append(f"{pos_name}_{modality_name}_{axis}")
     return tuple(dict.fromkeys(candidates))
 
 
@@ -186,7 +200,7 @@ def _channel_scale_factor(channel: str, source_column: str) -> tuple[float, str,
     return 1.0, "deg/s", "already canonical deg/s"
 
 
-def _resolve_schema(df: pd.DataFrame) -> dict[str, object]:
+def _resolve_schema(df: pd.DataFrame, channels: tuple[str, ...] = CHANNELS) -> dict[str, object]:
     cmap = _column_map(df.columns)
     resolved: dict[str, object] = {}
     resolved["subject"] = _resolve_column(cmap, ("subjectID", "subject_id", "Subject_ID"))
@@ -202,7 +216,7 @@ def _resolve_schema(df: pd.DataFrame) -> dict[str, object]:
     resolved["activity"] = _resolve_column(cmap, ("activity", "activity_label", "Activity"))
     resolved["severity"] = _resolve_column(cmap, ("fog_severity", "severity"), required=False)
     resolved["signals"] = {}
-    for channel in CHANNELS:
+    for channel in channels:
         actual = _resolve_column(cmap, _channel_column_candidates(channel), required=True)
         resolved["signals"][channel] = actual
     return resolved
@@ -453,7 +467,7 @@ def _process_recording_group(
     signal_values = np.column_stack([
         pd.to_numeric(work[signal_cols[channel]], errors="coerce").replace([np.inf, -np.inf], np.nan).to_numpy(float)
         * _channel_scale_factor(channel, signal_cols[channel])[0]
-        for channel in CHANNELS
+        for channel in config.channels
     ])
     fog_values = pd.to_numeric(work[fog_col], errors="coerce").to_numpy(float)
     activity_values = pd.to_numeric(work[activity_col], errors="coerce").to_numpy(float)
@@ -759,7 +773,7 @@ def prepare_dataframe(
         work_df["subjectID"] = int(filename_identity["subject_num"])
 
     try:
-        schema = _resolve_schema(work_df)
+        schema = _resolve_schema(work_df, config.channels)
     except ValueError as exc:
         available = ", ".join(str(c) for c in work_df.columns)
         raise ValueError(f"{exc} Các cột hiện có trong CSV: {available}") from exc
@@ -853,7 +867,7 @@ def prepare_dataframe(
         "window_start_s": np.asarray([row["Start_Time_S"] for row in manifest_all], dtype=np.float64),
         "window_end_s_exclusive": np.asarray([row["End_Time_S_Exclusive"] for row in manifest_all], dtype=np.float64),
         "window_available_time_s": np.asarray([row["Window_Available_Time_S"] for row in manifest_all], dtype=np.float64),
-        "channel_names": np.asarray(CHANNELS, dtype=str),
+        "channel_names": np.asarray(config.channels, dtype=str),
         "activity_names": np.asarray(ACTIVITY_NAMES, dtype=str),
         "activity_codes": np.asarray(ACTIVITY_CODES, dtype=np.int8),
     }
@@ -1121,6 +1135,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fog-lowcut", type=float, default=0.5)
     parser.add_argument("--fog-highcut", type=float, default=20.0)
     parser.add_argument("--filter-order", type=int, default=4)
+    parser.add_argument("--sensor-mode", choices=["2pos", "3pos"], default="2pos",
+                        help="2pos: 12 kênh (ankleL+ankleR); 3pos: 18 kênh (ankleL+ankleR+back)",)
     return parser
 
 
@@ -1141,6 +1157,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             fog_bandpass_low_hz=args.fog_lowcut,
             fog_bandpass_high_hz=args.fog_highcut,
             filter_order=args.filter_order,
+            sensor_mode=args.sensor_mode, 
         )
         config.validate()
         arrays, manifest, summary = prepare_csv_files(args.input, config)

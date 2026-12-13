@@ -34,7 +34,9 @@ import numpy as np
 import pandas as pd
 
 FROZEN_DATASET_VERSION = "fogstar-sensor-quality-dataset-v1.0.2"
+FROZEN_DATASET_VERSION_3POS = "fogstar-sensor-quality-dataset-3pos-v2.0.0"
 FREEZER_IMPLEMENTATION_VERSION = "freeze-sensor-quality-builder-1.0.2"
+
 CANONICAL_N_WINDOWS = 5326
 CANONICAL_N_FEATURES = 944
 CANONICAL_N_SUBJECTS = 22
@@ -47,6 +49,10 @@ DEFAULT_CHANNEL_NAMES = [
     "ankleL_gyro_x", "ankleL_gyro_y", "ankleL_gyro_z",
     "ankleR_acc_x", "ankleR_acc_y", "ankleR_acc_z",
     "ankleR_gyro_x", "ankleR_gyro_y", "ankleR_gyro_z",
+]
+DEFAULT_CHANNEL_NAMES_3POS = DEFAULT_CHANNEL_NAMES + [
+    "back_acc_x", "back_acc_y", "back_acc_z",
+    "back_gyro_x", "back_gyro_y", "back_gyro_z",
 ]
 DEFAULT_ACTIVITY_NAMES = [
     "Walking",
@@ -179,7 +185,13 @@ def freeze_dataset(
     allow_subset: bool = False,
     expected_windows: int = CANONICAL_N_WINDOWS,
     expected_features: int = CANONICAL_N_FEATURES,
+    sensor_mode: str = "2pos",
 ) -> dict[str, Any]:
+    is_3pos = (sensor_mode == "3pos")
+    dataset_version = FROZEN_DATASET_VERSION_3POS if is_3pos else FROZEN_DATASET_VERSION
+    expected_channels = 18 if is_3pos else CANONICAL_N_CHANNELS
+    default_ch_names = DEFAULT_CHANNEL_NAMES_3POS if is_3pos else DEFAULT_CHANNEL_NAMES
+    
     for p, desc in [(prep_path, "prep-npz"), (feat_path, "feature-npz"), (qa_win_path, "temporal-qa-windows-csv")]:
         if not p.is_file():
             raise FileNotFoundError(f"Missing required {desc}: {p}")
@@ -206,13 +218,14 @@ def freeze_dataset(
         X_act_prep = np.asarray(_get_npz_array(prep, ("X_activity",)), dtype=np.float32)
         X_act_feat = _get_npz_array(feat, ("X_activity",), required=False)
 
-        if X_feat.ndim != 2 or X_feat.shape[1] != expected_features:
-            raise ValueError(f"Expected X_features shape (N, {expected_features}), got {X_feat.shape}")
+        actual_expected_features = int(X_feat.shape[1]) if is_3pos else expected_features
+        if X_feat.ndim != 2 or X_feat.shape[1] != actual_expected_features:
+            raise ValueError(f"Expected X_features shape (N, {actual_expected_features}), got {X_feat.shape}")
         n = int(X_feat.shape[0])
 
-        if X_act_prep.ndim != 3 or X_act_prep.shape != (n, CANONICAL_WINDOW_SAMPLES, CANONICAL_N_CHANNELS):
+        if X_act_prep.ndim != 3 or X_act_prep.shape != (n, CANONICAL_WINDOW_SAMPLES, expected_channels):
             raise ValueError(
-                f"Expected X_activity shape ({n}, {CANONICAL_WINDOW_SAMPLES}, {CANONICAL_N_CHANNELS}), "
+                f"Expected X_activity shape ({n}, {CANONICAL_WINDOW_SAMPLES}, {expected_channels}), "
                 f"got {X_act_prep.shape}"
             )
         if n_qa != n:
@@ -231,8 +244,8 @@ def freeze_dataset(
                 raise ValueError("X_activity mismatch between prep-npz and feature-npz.")
 
         feature_names = np.asarray(_get_npz_array(feat, ("feature_names",)), dtype=str).reshape(-1)
-        if len(feature_names) != expected_features or len(set(feature_names.tolist())) != expected_features:
-            raise ValueError(f"feature_names must contain {expected_features} unique names.")
+        if len(feature_names) != actual_expected_features or len(set(feature_names.tolist())) != actual_expected_features:
+            raise ValueError(f"feature_names must contain {actual_expected_features} unique names.")
 
         # Extract & cross-check composite metadata across prep_npz, feature_npz, and df_qa
         window_id_prep = np.asarray(_get_npz_array(prep, ("window_id",)), dtype=np.int64)
@@ -429,7 +442,7 @@ def freeze_dataset(
         channel_names = (
             np.asarray(prep["channel_names"], dtype=str)
             if "channel_names" in prep.files
-            else np.asarray(DEFAULT_CHANNEL_NAMES, dtype=str)
+            else np.asarray(default_ch_names, dtype=str)
         )
         activity_names = (
             np.asarray(prep["activity_names"], dtype=str)
@@ -488,7 +501,7 @@ def freeze_dataset(
             "right_overlap_samples": r_ov_samp,
             "feature_nan_count": nan_per_win,
             "has_fog_subject": has_fog_subj_arr,
-            "dataset_version": np.asarray(FROZEN_DATASET_VERSION),
+            "dataset_version": np.asarray(dataset_version),
         }
 
         if include_x_fog:
@@ -668,8 +681,12 @@ def freeze_dataset(
         df_subj = pd.DataFrame(subj_rows)
 
         manifest: dict[str, Any] = {
-            "dataset_name": "FoG-STAR Sensor Quality Dataset v1.0.2",
-            "dataset_version": FROZEN_DATASET_VERSION,
+            "dataset_name": (
+                "FoG-STAR Sensor Quality Dataset 3-Pos v2.0.0"
+                if is_3pos
+                else "FoG-STAR Sensor Quality Dataset v1.0.2"
+            ),
+            "dataset_version": dataset_version,
             "freeze_builder_version": FREEZER_IMPLEMENTATION_VERSION,
             "frozen_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "inputs": {
@@ -781,7 +798,7 @@ def freeze_dataset(
     md_lines = [
         "# FoG-STAR Sensor Quality Dataset v1.0.2 — Freeze Certificate",
         "",
-        f"- **Dataset version:** `{FROZEN_DATASET_VERSION}`",
+       f"- **Dataset version:** `{dataset_version}`",
         f"- **Frozen NPZ:** `{out_npz_path.resolve()}`",
         f"- **Frozen NPZ SHA-256:** `{manifest['outputs']['frozen_npz_sha256']}`",
         f"- **Alignment verification:** `PASS` ({n} windows, {n_subjects} subjects)",
@@ -846,6 +863,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out-report", required=True, help="Output prefix for manifest JSON, subject CSV, and Markdown report")
     p.add_argument("--include-x-fog", action="store_true", help="Also embed X_fog (5326, 120, 12) in the frozen NPZ")
     p.add_argument("--allow-subset", action="store_true", help="Allow N != 5326 / subjects != 22 (for synthetic tests only)")
+    p.add_argument("--sensor-mode", choices=["2pos", "3pos"], default="2pos", help="2pos (12 kênh v1.0.2) hoặc 3pos (18 kênh 3pos-v2.0.0)",)
     return p
 
 
@@ -866,6 +884,7 @@ def main(argv: list[str] | None = None) -> int:
         events_csv_path=Path(args.ground_truth_events_csv) if args.ground_truth_events_csv else None,
         include_x_fog=args.include_x_fog,
         allow_subset=args.allow_subset,
+        sensor_mode=args.sensor_mode,
     )
 
     print(json.dumps({

@@ -247,7 +247,7 @@ def test_empty_binary_metrics_has_complete_na_fields():
 def test_weighted_svm_is_default_param_grid():
     config = trainer.TrainerConfig()
     candidates = trainer.make_param_grid(config, n_features=944)
-    assert len(candidates) == 29160
+    assert len(candidates) == 38880
     assert {item["class_weight"] for item in candidates} == {"balanced", "none", "custom"}
     assert {item["signal_type"] for item in candidates} == {"normalized_margin", "calibrated_probability"}
 
@@ -408,3 +408,27 @@ def test_stage3_end_to_end_artifact_metadata(tmp_path):
         assert req_key in bundle, f"Missing {req_key} in joblib bundle"
     assert bundle["all_feature_names"] == data["feature_names"].tolist()
 
+
+
+def test_stage5_offline_delay_and_causal_postprocessing():
+    assert trainer.compute_offline_lookahead_delay_sec(1, 1.0) == 0.0
+    assert trainer.compute_offline_lookahead_delay_sec(5, 1.0) == 2.0
+    assert trainer.compute_offline_lookahead_delay_sec(7, 1.0) == 3.0
+
+    fake_data = {
+        "subject_id": np.array(["S01"] * 6),
+        "recording_id": np.array(["S01R01"] * 6),
+        "segment_id": np.array([1, 1, 1, 1, 1, 1]),
+        "window_start_s": np.array([0.0, 1.0, 2.0, 3.0, 10.0, 11.0]),
+    }
+    sig = np.array([0.1, 0.8, 0.9, 0.45, 0.85, 0.90])
+    out = trainer.apply_causal_realtime_postprocessing(
+        sig,
+        np.arange(6),
+        fake_data,
+        high_threshold=0.5,
+        hysteresis_margin=0.15,
+        causal_smooth_window=3,
+        confirm_consecutive=2,
+    )
+    assert out.tolist() == [0, 0, 0, 1, 0, 1]
