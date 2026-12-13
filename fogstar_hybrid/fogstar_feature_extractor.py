@@ -80,10 +80,15 @@ def build_feature_config() -> dict[str, Any]:
         "temporal": list(fr.WINDOW_FEATURE_SECTIONS["TEMPORAL FEATURES (per sensor / axis)"]),
         "corr": list(fr.WINDOW_FEATURE_SECTIONS["WITHIN-SENSOR AXIS CORRELATION"]),
         "crosscorr": list(fr.WINDOW_FEATURE_SECTIONS["BETWEEN-SENSOR CROSS-CORRELATION"]),
-        "ater": [],  # Requires trunk/back; not available in the 12-channel ankle-only model.
+        "ater": (list(fr.WINDOW_FEATURE_SECTIONS["ANKLE–TRUNK ENERGY RATIO (ATER)"])
+                if len(SENSORS) == 6 else []
+        ),  # Requires trunk/back; not available in the 12-channel ankle-only model.
         "cwt": list(fr.WINDOW_FEATURE_SECTIONS["CWT FEATURES (Forward / Anterior axis)"]),
         "rodriguez_window": list(fr.WINDOW_FEATURE_SECTIONS["RODRIGUEZ / AHLRICHS MULTI-AXIS FEATURES"]),
-        "apa": [],  # Requires trunk posture channels.
+        "apa": (
+            list(fr.WINDOW_FEATURE_SECTIONS["APA / TRUNK POSTURAL CONTEXT"])
+            if len(SENSORS) == 6 else []
+        ),  # Requires trunk posture channels.
         "sensor_fusion": [],  # Tri-sensor features require a thigh sensor.
     }
     config: dict[str, Any] = {
@@ -379,6 +384,11 @@ def extract_one_window(
             row_values[f"{sensor}_{axis}_{feature}"] = axis_values[feature]
         channel_values[(sensor, axis)] = axis_values
         signals[f"{sensor}_{axis}_mg"] = fog_signal
+
+    if "back_acc_x" in channel_index:
+        signals["Trunk_Posture_Forward_mg"] = np.asarray(x_activity[:, channel_index["back_acc_x"]], dtype=float)
+        signals["Trunk_Posture_Vertical_mg"] = np.asarray(x_activity[:, channel_index["back_acc_y"]], dtype=float)
+        signals["Trunk_Posture_Lateral_mg"] = np.asarray(x_activity[:, channel_index["back_acc_z"]], dtype=float)
 
     shared = fr.window_extra(signals, fs, config, channel_values)
     temporal = fr.temporal_extra(history, channel_values, start_s, config, fs)
