@@ -896,6 +896,7 @@ def main(argv: list[str] | None = None) -> int:
         valid = df["sensor_valid_mask"].to_numpy(dtype=bool)
         a2 = df["sensor_quality_class"].eq("A2_SENSOR_FAILURE").to_numpy()
         a3 = df["sensor_quality_class"].eq("A3_UNCERTAIN").to_numpy()
+        a3_review = df["sensor_review_required"].to_numpy(dtype=bool)
         arrays = {k: feat[k] for k in feat.files}
 
         arrays.update({
@@ -1006,7 +1007,8 @@ def main(argv: list[str] | None = None) -> int:
             "n_sensor_invalid_windows": int((~valid).sum()),
 
             "n_a2_windows": int(a2.sum()),
-            "n_a3_review_windows": int(a3.sum()),
+            "n_a3_windows": int(a3.sum()),
+            "n_a3_review_windows": int(a3_review.sum()),
 
             "n_ankle_pair_valid_windows": int(
                 df["ankle_pair_valid"].sum()
@@ -1126,6 +1128,7 @@ def main(argv: list[str] | None = None) -> int:
         "n_feature_nan_total": total_nan,
         "n_feature_inf_total": total_inf,
         "n_invalid_fog_windows": int(df["invalid_fog"].sum()),
+        "n_invalid_nonfog_windows": int(df["invalid_nonfog"].sum()),
         "n_fog_windows_total": int(df["y_fog"].sum()),
         "n_nonfog_windows_total": int((df["y_fog"] == 0).sum()),
         "n_raw_failure_events": int(len(event_df)),

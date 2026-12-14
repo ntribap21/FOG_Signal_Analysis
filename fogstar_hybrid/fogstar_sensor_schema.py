@@ -48,3 +48,31 @@ def sensor_schema_sha256(sensor_mode: str) -> str:
         "units": UNIT_BY_MODALITY,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+MODALITY_ALIASES: dict[str, str] = {
+    "acc": "Acc",
+    "gyro": "Gyro",
+}
+
+AXIS_ALIASES: dict[str, str] = {
+    "x": "Forward",
+    "y": "Vertical",
+    "z": "Lateral",
+}
+
+
+def get_channel_aliases(canonical_channel: str) -> tuple[str, ...]:
+    parts = canonical_channel.split("_")
+    if len(parts) != 3 or parts[0] not in POSITION_ALIASES or parts[1] not in MODALITIES or parts[2] not in AXES:
+        raise ValueError(f"Tên kênh canonical không hợp lệ: {canonical_channel!r}")
+    position, modality, axis = parts
+    mod_name = MODALITY_ALIASES[modality]
+    axis_name = AXIS_ALIASES[axis]
+    suffixes = ("_mg", "_g", "") if modality == "acc" else ("_mg", "_deg_s", "_dps", "")
+    candidates = [canonical_channel]
+    for pos_name in POSITION_ALIASES[position]:
+        for suffix in suffixes:
+            candidates.append(f"{pos_name}_{mod_name}_{axis_name}{suffix}")
+        candidates.append(f"{pos_name}_{mod_name}_{axis}")
+    return tuple(dict.fromkeys(candidates))

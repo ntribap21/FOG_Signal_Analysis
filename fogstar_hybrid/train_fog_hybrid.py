@@ -71,18 +71,29 @@ from torch.utils.data import DataLoader, TensorDataset
 
 TRAINER_VERSION = "fogstar-hybrid-trainer-0.1.3"
 SUPPORTED_DATASET_VERSION = "fogstar-sensor-quality-dataset-v1.0.2"
-SUPPORTED_DATASET_VERSION_3POS = "fogstar-sensor-quality-dataset-3pos-v2.0.0"
+SUPPORTED_DATASET_VERSION_3POS = "fogstar-sensor-quality-dataset-3pos-v2.1.0"
+SUPPORTED_DATASET_VERSIONS_3POS = (
+    "fogstar-sensor-quality-dataset-3pos-v2.0.0",
+    "fogstar-sensor-quality-dataset-3pos-v2.1.0",
+)
 CANONICAL_FROZEN_SHA256 = "0635ac587226ec90f73aa9c996796231d8b6fd299e40a0ac686dd24c4f415020"
-CHANNELS_2POS = (
-    "ankleL_acc_x", "ankleL_acc_y", "ankleL_acc_z",
-    "ankleL_gyro_x", "ankleL_gyro_y", "ankleL_gyro_z",
-    "ankleR_acc_x", "ankleR_acc_y", "ankleR_acc_z",
-    "ankleR_gyro_x", "ankleR_gyro_y", "ankleR_gyro_z",
-)
-CHANNELS_3POS = CHANNELS_2POS + (
-    "back_acc_x", "back_acc_y", "back_acc_z",
-    "back_gyro_x", "back_gyro_y", "back_gyro_z",
-)
+
+try:
+    from fogstar_sensor_schema import get_channels as _get_schema_channels
+    CHANNELS_2POS = _get_schema_channels("2pos")
+    CHANNELS_3POS = _get_schema_channels("3pos")
+except ImportError:
+    CHANNELS_2POS = (
+        "ankleL_acc_x", "ankleL_acc_y", "ankleL_acc_z",
+        "ankleL_gyro_x", "ankleL_gyro_y", "ankleL_gyro_z",
+        "ankleR_acc_x", "ankleR_acc_y", "ankleR_acc_z",
+        "ankleR_gyro_x", "ankleR_gyro_y", "ankleR_gyro_z",
+    )
+    CHANNELS_3POS = CHANNELS_2POS + (
+        "back_acc_x", "back_acc_y", "back_acc_z",
+        "back_gyro_x", "back_gyro_y", "back_gyro_z",
+    )
+
 ACTIVITY_NAMES = [
     "Walking", "Sit", "Stand", "Sit-to-Stand", "Stand-to-Sit", "Turn Right", "Turn Left"
 ]
@@ -225,10 +236,15 @@ def load_frozen_dataset(
         raise ValueError("Frozen manifest phải xác nhận imputer_scaler_cfs_fitted=false.")
     if expected_dataset_version:
         if expected_dataset_version == SUPPORTED_DATASET_VERSION:
-            allowed_versions = {SUPPORTED_DATASET_VERSION, SUPPORTED_DATASET_VERSION_3POS}
+            allowed_versions = {SUPPORTED_DATASET_VERSION, *SUPPORTED_DATASET_VERSIONS_3POS}
             if dataset_version not in allowed_versions:
                 raise ValueError(
                     f"Dataset version không khớp: cần một trong {sorted(allowed_versions)}, nhận {dataset_version!r}."
+                )
+        elif expected_dataset_version in SUPPORTED_DATASET_VERSIONS_3POS:
+            if dataset_version not in SUPPORTED_DATASET_VERSIONS_3POS:
+                raise ValueError(
+                    f"Dataset version không khớp: cần một trong {list(SUPPORTED_DATASET_VERSIONS_3POS)}, nhận {dataset_version!r}."
                 )
         elif dataset_version != expected_dataset_version:
             raise ValueError(
@@ -245,7 +261,7 @@ def load_frozen_dataset(
     subjects = np.asarray(data["subject_id"], dtype=str).reshape(-1)
     n = len(y)
 
-    is_3pos = (dataset_version == SUPPORTED_DATASET_VERSION_3POS) or (
+    is_3pos = (dataset_version in SUPPORTED_DATASET_VERSIONS_3POS) or (
         X_activity.ndim == 3 and X_activity.shape[2] == 18
     )
     expected_n_channels = 18 if is_3pos else 12
@@ -320,6 +336,10 @@ def load_frozen_dataset(
     expected_valid = np.isin(qclass, ["A0_NORMAL", "A1_PHYSIOLOGICAL_STILLNESS"])
     if not np.array_equal(sensor_valid, expected_valid):
         raise ValueError("sensor_valid_mask không nhất quán với sensor_quality_class.")
+    if is_3pos and "full_3pos_valid_mask" in data:
+        full_3pos_mask = np.asarray(data["full_3pos_valid_mask"], dtype=bool).reshape(-1)
+        if not np.array_equal(sensor_valid, full_3pos_mask):
+            raise ValueError("sensor_valid_mask trong 3pos NPZ không khớp full_3pos_valid_mask.")
     if (activity_supervision & (activity_target.sum(axis=1) <= 0)).any():
         raise ValueError("Có activity_supervision_mask=True nhưng activity_target là zero.")
     # Partial and low-coverage windows may also have normalized soft targets;
@@ -2685,7 +2705,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Nested subject-wise LOSO trainer: 1D-CNN Activity + 944 handcrafted features + CFS + Weighted SVM-RBF."
     )
-    parser.add_argument("--dataset", required=True, help="Frozen NPZ (v1.0.2 12-ch or 3pos-v2.0.0 18-ch)")
+    parser.add_argument("--dataset", required=True, help="Frozen NPZ (v1.0.2 12-ch or 3pos-v2.1.0 18-ch)")
     parser.add_argument(
         "--sensor-mode",
         choices=["auto", "2pos", "3pos"],

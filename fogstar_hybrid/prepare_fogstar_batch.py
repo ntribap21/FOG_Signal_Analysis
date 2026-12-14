@@ -5,20 +5,61 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Iterable
 
 import pandas as pd
 
-from fogstar_hybrid import PreparationConfig, prepare_csv_files, export_prepared_dataset
+from fogstar_hybrid import (
+    PreparationConfig,
+    _channel_column_candidates,
+    _column_map,
+    _resolve_column,
+    export_prepared_dataset,
+    prepare_csv_files,
+)
+from fogstar_sensor_schema import (
+    get_channels,
+    sensor_schema_sha256,
+    validate_sensor_mode,
+)
 
-
-CHANNEL_HEADER_TOKENS = (
+ANKLE_HEADER_TOKENS = (
     "anklel_acc_forward_mg", "ankler_acc_forward_mg",
     "anklel_acc_x", "ankler_acc_x",
 )
 
 
-def discover_sensor_csvs(input_dir: Path, recursive: bool) -> tuple[list[Path], list[Path]]:
+def inspect_csv_channels(path: Path, sensor_mode: str = "2pos") -> dict[str, object]:
+    """Check whether a recording CSV contains all required 12 or 18 channels."""
+    mode = validate_sensor_mode(sensor_mode)
+    expected_channels = get_channels(mode)
+    cols = pd.read_csv(path, nrows=0).columns
+    cmap = _column_map(cols)
+    missing: list[str] = []
+    resolved: dict[str, str] = {}
+    for ch in expected_channels:
+        actual = _resolve_column(cmap, _channel_column_candidates(ch), required=False)
+        if actual is None:
+            missing.append(ch)
+        else:
+            resolved[ch] = actual
+    missing_back = [ch for ch in missing if ch.startswith("back_")]
+    return {
+        "file": path.name,
+        "path": str(path.resolve()),
+        "valid_for_mode": len(missing) == 0,
+        "n_expected_channels": len(expected_channels),
+        "n_resolved_channels": len(resolved),
+        "missing_channels": missing,
+        "missing_back_channels": missing_back,
+    }
+
+
+def discover_sensor_csvs(
+    input_dir: Path,
+    recursive: bool,
+    sensor_mode: str = "2pos",
+) -> tuple[list[Path], list[Path], list[dict[str, object]]]:
+    mode = validate_sensor_mode(sensor_mode)
     if not input_dir.is_dir():
         raise NotADirectoryError(f"Không tìm thấy thư mục input: {input_dir}")
     paths = sorted(
@@ -27,17 +68,29 @@ def discover_sensor_csvs(input_dir: Path, recursive: bool) -> tuple[list[Path], 
     )
     sensor_files: list[Path] = []
     skipped: list[Path] = []
+    missing_back_reports: list[dict[str, object]] = []
+
     for path in paths:
         try:
             cols = [str(x).strip().lower() for x in pd.read_csv(path, nrows=0).columns]
         except Exception:
             skipped.append(path)
             continue
-        if any(token in cols for token in CHANNEL_HEADER_TOKENS):
-            sensor_files.append(path)
-        else:
+        if not any(token in cols for token in ANKLE_HEADER_TOKENS):
             skipped.append(path)
-    return sensor_files, skipped
+            continue
+
+        audit = inspect_csv_channels(path, sensor_mode=mode)
+        if not audit["valid_for_mode"]:
+            if audit["missing_back_channels"]:
+                missing_back_reports.append(audit)
+            raise ValueError(
+                f"Recording {path.name} không đủ {audit['n_expected_channels']} kênh cho chế độ "
+                f"{mode!r}. Thiếu: {audit['missing_channels']}"
+            )
+        sensor_files.append(path)
+
+    return sensor_files, skipped, missing_back_reports
 
 
 def run_batch(
@@ -48,11 +101,17 @@ def run_batch(
     expected_subjects: int = 22,
     config: PreparationConfig | None = None,
 ) -> dict:
-    files, skipped = discover_sensor_csvs(Path(input_dir).expanduser().resolve(), recursive)
+    cfg = config or PreparationConfig()
+    cfg.validate()
+    files, skipped, missing_back_reports = discover_sensor_csvs(
+        Path(input_dir).expanduser().resolve(),
+        recursive=recursive,
+        sensor_mode=cfg.sensor_mode,
+    )
     if not files:
-        raise ValueError("Không tìm thấy CSV FoG-STAR có các kênh cổ chân trong thư mục.")
+        raise ValueError(f"Không tìm thấy CSV FoG-STAR hợp lệ cho sensor_mode={cfg.sensor_mode!r}.")
 
-    arrays, manifest, summary = prepare_csv_files(files, config or PreparationConfig())
+    arrays, manifest, summary = prepare_csv_files(files, cfg)
     subjects = sorted(manifest["Subject_ID"].dropna().astype(str).unique().tolist())
     if not allow_partial_subjects and len(subjects) != expected_subjects:
         raise ValueError(
@@ -76,11 +135,17 @@ def run_batch(
         Activity_Partial_Windows=("Activity_Partial_Mask", "sum"),
         Activity_Unknown_Windows=("Activity_Target_Status", lambda x: int((x == "unknown").sum())),
     ).reset_index()
+
     summary["batch_input"] = {
         "input_dir": str(Path(input_dir).expanduser().resolve()),
         "recursive": recursive,
+        "sensor_mode": cfg.sensor_mode,
+        "n_channels": len(cfg.channels),
+        "channel_names": list(cfg.channels),
+        "sensor_schema_sha256": sensor_schema_sha256(cfg.sensor_mode),
         "n_sensor_csv_files": len(files),
         "sensor_csv_files": [p.name for p in files],
+        "missing_back_recordings": missing_back_reports,
         "n_skipped_csv_files": len(skipped),
         "skipped_csv_files": [p.name for p in skipped],
         "n_subjects_expected": expected_subjects,
@@ -91,6 +156,9 @@ def run_batch(
     outputs = export_prepared_dataset(arrays, manifest, summary, output_prefix)
 
     print(json.dumps({
+        "sensor_mode": cfg.sensor_mode,
+        "n_channels": len(cfg.channels),
+        "sensor_schema_sha256": sensor_schema_sha256(cfg.sensor_mode),
         "n_files": len(files),
         "n_subjects": len(subjects),
         "subjects": subjects,
@@ -99,12 +167,6 @@ def run_batch(
         "n_windows": int(len(manifest)),
         "n_fog_windows": int((manifest["Binary_Label"] == 1).sum()),
         "n_nonfog_windows": int((manifest["Binary_Label"] == 0).sum()),
-        "n_activity_supervised_windows": int(manifest["Activity_Supervision_Mask"].sum()),
-        "n_activity_partial_windows": int((manifest["Activity_Partial_Mask"] & ~manifest["Activity_Supervision_Mask"]).sum()),
-        "n_activity_unknown_windows": int((manifest["Activity_Target_Status"] == "unknown").sum()),
-        "n_activity_unknown_windows_fog": int(((manifest["Activity_Label_Coverage"] == 0) & (manifest["Binary_Label"] == 1)).sum()),
-        "n_activity_unknown_windows_nonfog": int(((manifest["Activity_Label_Coverage"] == 0) & (manifest["Binary_Label"] == 0)).sum()),
-        "n_activity_zero_samples_in_windows": int(manifest["Activity_Zero_Samples"].sum()),
         "n_skipped_non_sensor_csvs": len(skipped),
         "warnings": summary.get("warnings", []),
     }, ensure_ascii=False, indent=2))
@@ -118,6 +180,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Batch-prepare all FoG-STAR recording CSVs.")
     parser.add_argument("--input-dir", required=True, help="Folder containing SxxRxx.csv recordings")
     parser.add_argument("--output", required=True, help="Output prefix for the merged NPZ/CSV files")
+    parser.add_argument("--sensor-mode", choices=["2pos", "3pos"], default="2pos",
+                        help="2pos: 12 channels (ankleL+ankleR); 3pos: 18 channels (ankleL+ankleR+back)")
     parser.add_argument("--recursive", action="store_true", help="Search subfolders recursively")
     parser.add_argument("--allow-partial-subjects", action="store_true", help="Allow fewer than 22 subjects for smoke tests")
     parser.add_argument("--expected-subjects", type=int, default=22)
@@ -145,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:
             activity_partial_coverage=args.activity_partial_coverage,
             window_sec=args.window_sec,
             overlap_pct=args.overlap_pct,
+            sensor_mode=args.sensor_mode,
         )
         config.validate()
         run_batch(

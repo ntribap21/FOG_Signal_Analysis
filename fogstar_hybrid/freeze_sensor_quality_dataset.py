@@ -34,14 +34,16 @@ import numpy as np
 import pandas as pd
 
 FROZEN_DATASET_VERSION = "fogstar-sensor-quality-dataset-v1.0.2"
-FROZEN_DATASET_VERSION_3POS = "fogstar-sensor-quality-dataset-3pos-v2.0.0"
-FREEZER_IMPLEMENTATION_VERSION = "freeze-sensor-quality-builder-1.0.2"
+FROZEN_DATASET_VERSION_3POS = "fogstar-sensor-quality-dataset-3pos-v2.1.0"
+FREEZER_IMPLEMENTATION_VERSION = "freeze-sensor-quality-builder-2.1.0"
 
 CANONICAL_N_WINDOWS = 5326
 CANONICAL_N_FEATURES = 944
+CANONICAL_N_FEATURES_3POS = 1434
 CANONICAL_N_SUBJECTS = 22
 CANONICAL_WINDOW_SAMPLES = 120
 CANONICAL_N_CHANNELS = 12
+CANONICAL_N_CHANNELS_3POS = 18
 CANONICAL_N_ACTIVITIES = 7
 
 DEFAULT_CHANNEL_NAMES = [
@@ -89,6 +91,12 @@ QA_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
     "revised_ankleR_valid": ("revised_ankleR_valid", "revised_ankleR_valid_mask"),
     "original_quality_class": ("original_quality_class", "original_sensor_quality_class"),
     "revised_quality_class": ("revised_quality_class", "revised_sensor_quality_class"),
+}
+
+OPTIONAL_3POS_QA_ALIASES: dict[str, tuple[str, ...]] = {
+    "revised_back_valid": ("revised_back_valid", "revised_back_valid_mask"),
+    "revised_back_quality_class": ("revised_back_quality_class", "back_quality_class"),
+    "back_temporal_status": ("back_temporal_status",),
 }
 
 
@@ -187,9 +195,11 @@ def freeze_dataset(
     expected_features: int = CANONICAL_N_FEATURES,
     sensor_mode: str = "2pos",
 ) -> dict[str, Any]:
+    if sensor_mode not in {"2pos", "3pos"}:
+        raise ValueError(f"Unsupported sensor_mode: {sensor_mode!r}; expected '2pos' or '3pos'.")
     is_3pos = (sensor_mode == "3pos")
     dataset_version = FROZEN_DATASET_VERSION_3POS if is_3pos else FROZEN_DATASET_VERSION
-    expected_channels = 18 if is_3pos else CANONICAL_N_CHANNELS
+    expected_channels = CANONICAL_N_CHANNELS_3POS if is_3pos else CANONICAL_N_CHANNELS
     default_ch_names = DEFAULT_CHANNEL_NAMES_3POS if is_3pos else DEFAULT_CHANNEL_NAMES
     
     for p, desc in [(prep_path, "prep-npz"), (feat_path, "feature-npz"), (qa_win_path, "temporal-qa-windows-csv")]:
@@ -218,9 +228,11 @@ def freeze_dataset(
         X_act_prep = np.asarray(_get_npz_array(prep, ("X_activity",)), dtype=np.float32)
         X_act_feat = _get_npz_array(feat, ("X_activity",), required=False)
 
-        actual_expected_features = int(X_feat.shape[1]) if is_3pos else expected_features
+        actual_expected_features = CANONICAL_N_FEATURES_3POS if is_3pos else expected_features
         if X_feat.ndim != 2 or X_feat.shape[1] != actual_expected_features:
-            raise ValueError(f"Expected X_features shape (N, {actual_expected_features}), got {X_feat.shape}")
+            raise ValueError(
+                f"Expected X_features shape (N, {actual_expected_features}) for {sensor_mode}, got {X_feat.shape}"
+            )
         n = int(X_feat.shape[0])
 
         if X_act_prep.ndim != 3 or X_act_prep.shape != (n, CANONICAL_WINDOW_SAMPLES, expected_channels):
@@ -390,10 +402,47 @@ def freeze_dataset(
         rev_ankleL_valid = _as_bool_series(_resolve_qa_column(df_qa, "revised_ankleL_valid"), "revised_ankleL_valid")
         rev_ankleR_valid = _as_bool_series(_resolve_qa_column(df_qa, "revised_ankleR_valid"), "revised_ankleR_valid")
         at_least_one_valid = rev_ankleL_valid | rev_ankleR_valid
+        ankle_pair_valid_mask = rev_ankleL_valid & rev_ankleR_valid
+        allowed_q = {"A0_NORMAL", "A1_PHYSIOLOGICAL_STILLNESS", "A2_SENSOR_FAILURE", "A3_UNCERTAIN"}
+
+        if is_3pos:
+            for opt_key in OPTIONAL_3POS_QA_ALIASES:
+                # Bắt buộc có đủ các cột Back từ Temporal QA khi chạy 3pos
+                if opt_key not in df_qa.columns and not any(a in df_qa.columns for a in OPTIONAL_3POS_QA_ALIASES[opt_key]):
+                    raise ValueError(
+                        f"3pos freeze requires column '{opt_key}' (aliases: {OPTIONAL_3POS_QA_ALIASES[opt_key]}) in Temporal QA CSV."
+                    )
+            rev_back_valid = _as_bool_series(
+                next(df_qa[c] for c in OPTIONAL_3POS_QA_ALIASES["revised_back_valid"] if c in df_qa.columns),
+                "revised_back_valid",
+            )
+            rev_back_qclass = (
+                next(df_qa[c] for c in OPTIONAL_3POS_QA_ALIASES["revised_back_quality_class"] if c in df_qa.columns)
+                .astype(str).str.strip().to_numpy()
+            )
+            back_tstatus = (
+                next(df_qa[c] for c in OPTIONAL_3POS_QA_ALIASES["back_temporal_status"] if c in df_qa.columns)
+                .astype(str).str.strip().to_numpy()
+            )
+            unexpected_back_q = set(rev_back_qclass.tolist()) - allowed_q
+            if unexpected_back_q:
+                raise ValueError(f"Unexpected revised_back_quality_class values: {unexpected_back_q}")
+            expected_back_valid = np.isin(rev_back_qclass, ["A0_NORMAL", "A1_PHYSIOLOGICAL_STILLNESS"])
+            if not np.array_equal(rev_back_valid, expected_back_valid):
+                raise ValueError("revised_back_valid conflicts with revised_back_quality_class.")
+            full_3pos_valid_mask = ankle_pair_valid_mask & rev_back_valid
+        else:
+            rev_back_valid = np.zeros(n, dtype=bool)
+            rev_back_qclass = np.full(n, "NOT_APPLICABLE", dtype="U32")
+            back_tstatus = np.full(n, "NOT_APPLICABLE", dtype="U32")
+            full_3pos_valid_mask = np.zeros(n, dtype=bool)
+
+        back_a2_mask = rev_back_qclass == "A2_SENSOR_FAILURE"
+        back_a3_mask = rev_back_qclass == "A3_UNCERTAIN"
 
         orig_qclass = _resolve_qa_column(df_qa, "original_quality_class").astype(str).str.strip().to_numpy()
         rev_qclass = _resolve_qa_column(df_qa, "revised_quality_class").astype(str).str.strip().to_numpy()
-        allowed_q = {"A0_NORMAL", "A1_PHYSIOLOGICAL_STILLNESS", "A2_SENSOR_FAILURE", "A3_UNCERTAIN"}
+        
         unexpected_rev_q = set(rev_qclass.tolist()) - allowed_q
         unexpected_orig_q = set(orig_qclass.tolist()) - allowed_q
         if unexpected_rev_q:
@@ -413,6 +462,20 @@ def freeze_dataset(
             raise ValueError("revised_sensor_valid_mask conflicts with revised_quality_class.")
         if not np.array_equal(orig_valid_mask, expected_orig_valid):
             raise ValueError("original_sensor_valid_mask conflicts with original_quality_class.")
+        expected_primary_mask = full_3pos_valid_mask if is_3pos else ankle_pair_valid_mask
+        if not np.array_equal(rev_valid_mask, expected_primary_mask):
+            raise ValueError(
+                f"revised_sensor_valid_mask does not match {'full_3pos_valid_mask' if is_3pos else 'ankle_pair_valid_mask'}."
+            )
+
+        rev_ankleL_qclass = np.where(
+            ~rev_ankleL_valid, "A2_SENSOR_FAILURE",
+            np.where(rev_qclass == "A1_PHYSIOLOGICAL_STILLNESS", "A1_PHYSIOLOGICAL_STILLNESS", "A0_NORMAL"),
+        )
+        rev_ankleR_qclass = np.where(
+            ~rev_ankleR_valid, "A2_SENSOR_FAILURE",
+            np.where(rev_qclass == "A1_PHYSIOLOGICAL_STILLNESS", "A1_PHYSIOLOGICAL_STILLNESS", "A0_NORMAL"),
+        )
 
         tqa_status = df_qa["temporal_qa_status"].astype(str).str.strip().to_numpy()
         # Enforce the v0.1.2 Temporal QA decision: an original A2 window
@@ -439,11 +502,39 @@ def freeze_dataset(
         fog_subjects = {s for s in np.unique(subj_feat) if int(y_feat[subj_feat == s].sum()) > 0}
         has_fog_subj_arr = np.array([s in fog_subjects for s in subj_feat], dtype=bool)
 
-        channel_names = (
-            np.asarray(prep["channel_names"], dtype=str)
-            if "channel_names" in prep.files
-            else np.asarray(default_ch_names, dtype=str)
+        if "channel_names" in prep.files:
+            channel_names = np.asarray(prep["channel_names"], dtype=str).reshape(-1)
+            if channel_names.tolist() != list(default_ch_names):
+                raise ValueError(
+                    f"channel_names order/schema mismatch for {sensor_mode}: "
+                    f"expected {list(default_ch_names)}, got {channel_names.tolist()}"
+                )
+        else:
+            channel_names = np.asarray(default_ch_names, dtype=str)
+
+        prep_config_dict = (
+            json.loads(str(np.asarray(prep["config_json"]).item()))
+            if "config_json" in prep.files else {}
         )
+        feature_config_dict = (
+            json.loads(str(np.asarray(feat["config_json"]).item()))
+            if "config_json" in feat.files else {}
+        )
+        feature_schema_version = str(
+            feature_config_dict.get(
+                "feature_schema",
+                "FoG-STAR 3-pos ankle-back 1434 v2.1" if is_3pos else "FoG-STAR bilateral ankle 944 v1",
+            )
+        )
+        feature_schema_sha256 = hashlib.sha256(
+            json.dumps(feature_names.tolist(), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        sensor_schema_sha256 = hashlib.sha256(
+            json.dumps(
+                {"sensor_mode": sensor_mode, "channels": channel_names.tolist()},
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()
         activity_names = (
             np.asarray(prep["activity_names"], dtype=str)
             if "activity_names" in prep.files
@@ -490,6 +581,17 @@ def freeze_dataset(
             "ankleL_valid_mask": rev_ankleL_valid,
             "ankleR_valid_mask": rev_ankleR_valid,
             "at_least_one_ankle_valid_mask": at_least_one_valid,
+            "back_valid_mask": rev_back_valid,
+            "ankle_pair_valid_mask": ankle_pair_valid_mask,
+            "full_3pos_valid_mask": full_3pos_valid_mask,
+            "ankleL_quality_class": rev_ankleL_qclass.astype("U32"),
+            "ankleR_quality_class": rev_ankleR_qclass.astype("U32"),
+            "back_quality_class": rev_back_qclass.astype("U32"),
+            "back_temporal_status": back_tstatus.astype("U32"),
+            "sensor_mode": np.asarray(sensor_mode),
+            "feature_schema_version": np.asarray(feature_schema_version),
+            "feature_schema_sha256": np.asarray(feature_schema_sha256),
+            "sensor_schema_sha256": np.asarray(sensor_schema_sha256),
             "sensor_quality_class": rev_qclass.astype("U32"),
             "original_sensor_quality_class": orig_qclass.astype("U32"),
             "temporal_qa_status": tqa_status.astype("U32"),
@@ -677,12 +779,17 @@ def freeze_dataset(
                 "n_a3_nonfog_windows": n_a3_nonfog,
                 "n_activity_supervised": n_act_sup,
                 "n_activity_supervised_sensor_valid": n_act_sup_valid,
+                "n_ankle_pair_valid": int((m & ankle_pair_valid_mask).sum()),
+                "n_back_valid": int((m & rev_back_valid).sum()),
+                "n_back_a2_failure": int((m & back_a2_mask).sum()),
+                "n_back_a3_uncertain": int((m & back_a3_mask).sum()),
+                "n_full_3pos_valid": int((m & full_3pos_valid_mask).sum()),
             })
         df_subj = pd.DataFrame(subj_rows)
 
         manifest: dict[str, Any] = {
             "dataset_name": (
-                "FoG-STAR Sensor Quality Dataset 3-Pos v2.0.0"
+                "FoG-STAR Sensor Quality Dataset 3-Pos v2.1.0"
                 if is_3pos
                 else "FoG-STAR Sensor Quality Dataset v1.0.2"
             ),
@@ -702,6 +809,10 @@ def freeze_dataset(
                 "sensor_mask_summary_json_sha256": sha256_file(mask_summary_path) if mask_summary_path and mask_summary_path.is_file() else None,
                 "ground_truth_events_csv": str(events_csv_path.resolve()) if events_csv_path and events_csv_path.is_file() else None,
                 "ground_truth_events_csv_sha256": sha256_file(events_csv_path) if events_csv_path and events_csv_path.is_file() else None,
+            },
+            "upstream_configs": {
+                "prep_config": prep_config_dict,
+                "feature_config": feature_config_dict,
             },
             "alignment_verification": {
                 "status": "PASS",
@@ -724,6 +835,10 @@ def freeze_dataset(
                 "feature_nan_in_sensor_invalid_windows": int(np.isnan(X_feat[~rev_valid_mask]).sum()),
                 "feature_inf_total": 0,
                 "imputer_scaler_cfs_fitted": False,
+                "sensor_mode": sensor_mode,
+                "feature_schema_version": feature_schema_version,
+                "feature_schema_sha256": feature_schema_sha256,
+                "sensor_schema_sha256": sensor_schema_sha256,
             },
             "sensor_quality_summary": {
                 "n_windows_total": n,
@@ -756,6 +871,13 @@ def freeze_dataset(
                 "activity_supervised_and_sensor_valid": int((act_sup_mask & rev_valid_mask).sum()),
                 "activity_partial_total": int(act_part_mask.sum()),
                 "activity_partial_and_sensor_valid": int((act_part_mask & rev_valid_mask).sum()),
+                "n_ankle_pair_valid_windows": int(ankle_pair_valid_mask.sum()),
+                "n_back_valid_windows": int(rev_back_valid.sum()),
+                "n_back_a2_windows": int(back_a2_mask.sum()),
+                "n_back_a3_windows": int(back_a3_mask.sum()),
+                "n_full_3pos_valid_windows": int(full_3pos_valid_mask.sum()),
+                "back_quality_class_counts": {str(k): int(v) for k, v in pd.Series(rev_back_qclass).value_counts().items()},
+                "back_temporal_status_counts": {str(k): int(v) for k, v in pd.Series(back_tstatus).value_counts().items()},
             },
             "ground_truth_episode_audit": episode_audit,
             "temporal_qa_policy": {
@@ -796,9 +918,9 @@ def freeze_dataset(
 
     sq = manifest["sensor_quality_summary"]
     md_lines = [
-        "# FoG-STAR Sensor Quality Dataset v1.0.2 — Freeze Certificate",
+        f"# {manifest['dataset_name']} — Freeze Certificate",
         "",
-       f"- **Dataset version:** `{dataset_version}`",
+        f"- **Dataset version:** `{dataset_version}`",
         f"- **Frozen NPZ:** `{out_npz_path.resolve()}`",
         f"- **Frozen NPZ SHA-256:** `{manifest['outputs']['frozen_npz_sha256']}`",
         f"- **Alignment verification:** `PASS` ({n} windows, {n_subjects} subjects)",
@@ -819,6 +941,9 @@ def freeze_dataset(
         f"| A2 FOG / Non-FOG windows | {sq['fog_windows_a2']:,} / {sq['nonfog_windows_a2']:,} |",
         f"| A3 FOG / Non-FOG windows | {sq['fog_windows_a3']:,} / {sq['nonfog_windows_a3']:,} |",
         f"| CNN Primary Supervised & Sensor-valid | {sq['activity_supervised_and_sensor_valid']:,} / {sq['activity_supervised_total']:,} |",
+        f"| Ankle-pair valid windows (`ankle_pair_valid_mask=True`) | {sq['n_ankle_pair_valid_windows']:,} |",
+        f"| Back valid windows (`back_valid_mask=True`) | {sq['n_back_valid_windows']:,} |",
+        f"| Full 3-position valid windows (`full_3pos_valid_mask=True`) | {sq['n_full_3pos_valid_windows']:,} |",
         "",
         "## 2. Ground-Truth FOG Episode Audit",
         "",
@@ -863,7 +988,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out-report", required=True, help="Output prefix for manifest JSON, subject CSV, and Markdown report")
     p.add_argument("--include-x-fog", action="store_true", help="Also embed X_fog (5326, 120, 12) in the frozen NPZ")
     p.add_argument("--allow-subset", action="store_true", help="Allow N != 5326 / subjects != 22 (for synthetic tests only)")
-    p.add_argument("--sensor-mode", choices=["2pos", "3pos"], default="2pos", help="2pos (12 kênh v1.0.2) hoặc 3pos (18 kênh 3pos-v2.0.0)",)
+    p.add_argument("--sensor-mode", choices=["2pos", "3pos"], default="2pos", help="2pos (12 kênh v1.0.2) hoặc 3pos (18 kênh 3pos-v2.1.0)",)
     return p
 
 

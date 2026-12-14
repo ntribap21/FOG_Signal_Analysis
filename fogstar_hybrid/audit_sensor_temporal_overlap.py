@@ -466,8 +466,8 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(f"Missing recording_id/side in events CSV row {row_number}")
         rec = str(rec_value).strip().upper()
         side = str(side_value).strip().upper()
-        if side not in {"L", "R"}:
-            raise ValueError(f"Unexpected side {side!r} in events CSV row {row_number}; expected L/R")
+        if side not in {"L", "R", "B"}:
+            raise ValueError(f"Unexpected side {side!r} in events CSV row {row_number}; expected L/R/B")
         task_id = _as_int(row.get("task_id"), f"events row {row_number}.task_id")
         sess_id = _as_int(row.get("session_id"), f"events row {row_number}.session_id")
         event_index.setdefault((rec, task_id, sess_id, side), []).append(row)
@@ -501,13 +501,17 @@ def main(argv: list[str] | None = None) -> int:
             r_events, w_start, w_end, args.min_channels,
             args.min_overlap_samples, args.fs,
         )
+        b_events = event_index.get((rec, task_id, sess_id, "B"), [])
+        b_res = _evaluate_side_temporal_overlap(
+            b_events, w_start, w_end, args.min_channels,
+            args.min_overlap_samples, args.fs,
+        )
 
         if STATUS_PRIORITY[l_res["status"]] >= STATUS_PRIORITY[r_res["status"]]:
             win_status = l_res["status"]
         else:
             win_status = r_res["status"]
 
-        temporal_failure = bool(l_res["failed"] or r_res["failed"])
         original_quality = str(row.get("sensor_quality_class", "")).strip()
         allowed_quality = {
             "A0_NORMAL", "A1_PHYSIOLOGICAL_STILLNESS",
@@ -525,36 +529,87 @@ def main(argv: list[str] | None = None) -> int:
                 f"mask={orig_valid}, class={original_quality}"
             )
 
-        if temporal_failure:
-            revised_valid = False
-            revised_qclass = "A2_SENSOR_FAILURE"
-        elif original_quality == "A3_UNCERTAIN":
-            # Temporal QA cannot turn an insufficient-raw-data/review case
-            # into a valid sensor window merely because no lock event matched.
-            revised_valid = False
-            revised_qclass = "A3_UNCERTAIN"
-        elif (
-            original_quality == "A2_SENSOR_FAILURE"
-            and win_status == "INSUFFICIENT_OVERLAP"
-        ):
-            # The raw audit raised a sensor-failure concern, but Temporal QA
-            # cannot confirm or clear it because the simultaneous evidence is
-            # below the minimum duration. Preserve the exclusion as A3 rather
-            # than treating insufficient evidence as proof of normal sensing.
-            revised_valid = False
-            revised_qclass = "A3_UNCERTAIN"
-        elif original_quality == "A2_SENSOR_FAILURE":
-            # No qualifying failure evidence and no insufficient-overlap
-            # evidence: retain the prior downgrade-to-valid policy.
-            revised_valid = True
-            revised_qclass = (
+        # 1. Đánh giá độc lập cặp cổ chân (giữ nguyên invariant 2pos)
+        raw_ankle_q = row.get("ankle_pair_quality_class")
+        orig_ankle_q = (
+            str(raw_ankle_q).strip()
+            if raw_ankle_q is not None and not pd.isna(raw_ankle_q) and str(raw_ankle_q).strip()
+            else original_quality
+        )
+        ankle_temporal_failure = bool(l_res["failed"] or r_res["failed"])
+        if ankle_temporal_failure:
+            revised_ankle_valid = False
+            revised_ankle_qclass = "A2_SENSOR_FAILURE"
+        elif orig_ankle_q == "A3_UNCERTAIN":
+            revised_ankle_valid = False
+            revised_ankle_qclass = "A3_UNCERTAIN"
+        elif orig_ankle_q == "A2_SENSOR_FAILURE" and win_status == "INSUFFICIENT_OVERLAP":
+            revised_ankle_valid = False
+            revised_ankle_qclass = "A3_UNCERTAIN"
+        elif orig_ankle_q == "A2_SENSOR_FAILURE":
+            revised_ankle_valid = True
+            revised_ankle_qclass = (
                 "A1_PHYSIOLOGICAL_STILLNESS"
                 if _is_a1_stillness(row)
                 else "A0_NORMAL"
             )
         else:
-            revised_valid = orig_valid
-            revised_qclass = original_quality
+            revised_ankle_valid = orig_ankle_q in {"A0_NORMAL", "A1_PHYSIOLOGICAL_STILLNESS"}
+            revised_ankle_qclass = orig_ankle_q
+
+        # 2. Đánh giá độc lập cảm biến lưng (Back)
+        raw_back_q = row.get("back_quality_class")
+        orig_back_q = (
+            str(raw_back_q).strip()
+            if raw_back_q is not None and not pd.isna(raw_back_q) and str(raw_back_q).strip()
+            else "NOT_APPLICABLE"
+        )
+        is_3pos_row = (orig_back_q != "NOT_APPLICABLE")
+        if not is_3pos_row:
+            rev_back_valid = False
+            rev_back_q = "NOT_APPLICABLE"
+        elif b_res["failed"]:
+            rev_back_valid = False
+            rev_back_q = "A2_SENSOR_FAILURE"
+        elif orig_back_q == "A3_UNCERTAIN":
+            rev_back_valid = False
+            rev_back_q = "A3_UNCERTAIN"
+        elif orig_back_q == "A2_SENSOR_FAILURE" and b_res["status"] == "INSUFFICIENT_OVERLAP":
+            rev_back_valid = False
+            rev_back_q = "A3_UNCERTAIN"
+        elif orig_back_q == "A2_SENSOR_FAILURE":
+            b_acc = _safe_float(row.get("back_acc_mag_median_g"))
+            b_gyro = _safe_float(row.get("back_gyro_std_mean_dps"))
+            b_still = bool(
+                np.isfinite(b_acc) and 0.75 <= b_acc <= 1.25
+                and np.isfinite(b_gyro) and b_gyro < 0.5
+            )
+            rev_back_valid = True
+            rev_back_q = "A1_PHYSIOLOGICAL_STILLNESS" if b_still else "A0_NORMAL"
+        else:
+            rev_back_valid = orig_back_q in {"A0_NORMAL", "A1_PHYSIOLOGICAL_STILLNESS"}
+            rev_back_q = orig_back_q
+
+        # 3. Tổng hợp mask & quality class theo chế độ
+        ankle_pair_valid = bool(revised_ankle_valid)
+        full_3pos_valid = bool(ankle_pair_valid and rev_back_valid) if is_3pos_row else False
+
+        if is_3pos_row:
+            revised_valid = full_3pos_valid
+            unit_classes = [revised_ankle_qclass, rev_back_q]
+            if "A2_SENSOR_FAILURE" in unit_classes:
+                revised_qclass = "A2_SENSOR_FAILURE"
+            elif "A3_UNCERTAIN" in unit_classes:
+                revised_qclass = "A3_UNCERTAIN"
+            elif all(c == "A1_PHYSIOLOGICAL_STILLNESS" for c in unit_classes):
+                revised_qclass = "A1_PHYSIOLOGICAL_STILLNESS"
+            else:
+                revised_qclass = "A0_NORMAL"
+            if STATUS_PRIORITY[b_res["status"]] > STATUS_PRIORITY[win_status]:
+                win_status = b_res["status"]
+        else:
+            revised_valid = ankle_pair_valid
+            revised_qclass = revised_ankle_qclass
 
         qa_rows.append({
             "window_index": _as_int(row.get("window_index"), f"windows row {row_number}.window_index"),
@@ -585,6 +640,17 @@ def main(argv: list[str] | None = None) -> int:
             "revised_ankleR_valid": not r_res["failed"],
             "original_quality_class": original_quality,
             "revised_quality_class": revised_qclass,
+            "back_simultaneous_channels": b_res["simultaneous_channels"],
+            "back_simultaneous_channel_names": b_res["simultaneous_channel_names"],
+            "back_peak_active_channels_during_overlap": b_res["peak_active_channels_during_overlap"],
+            "back_overlap_samples": b_res["overlap_samples"],
+            "back_zero_fill_samples": b_res["zero_fill_samples"],
+            "back_temporal_status": b_res["status"] if is_3pos_row else "NOT_APPLICABLE",
+            "original_back_quality_class": orig_back_q,
+            "revised_back_valid": rev_back_valid,
+            "revised_back_quality_class": rev_back_q,
+            "ankle_pair_valid_mask": ankle_pair_valid,
+            "full_3pos_valid_mask": full_3pos_valid,
         })
 
     df_qa = pd.DataFrame(qa_rows)
