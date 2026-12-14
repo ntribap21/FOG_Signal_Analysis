@@ -34,11 +34,20 @@ DEFAULT_MIN_LABEL_COVERAGE = 0.90
 DEFAULT_ACTIVITY_MIN_TRAIN_COVERAGE = 0.80
 DEFAULT_ACTIVITY_PARTIAL_COVERAGE = 0.50
 
-POSITIONS_2POS = ("ankleL", "ankleR")
-POSITIONS_3POS = ("ankleL", "ankleR", "back")
+from fogstar_sensor_schema import (
+    AXES,
+    MODALITIES,
+    POSITIONS_BY_MODE,
+    get_channel_aliases,
+    get_channels,
+    sensor_schema_sha256,
+    validate_sensor_mode,
+)
+
+POSITIONS_2POS = POSITIONS_BY_MODE["2pos"]
+POSITIONS_3POS = POSITIONS_BY_MODE["3pos"]
 POSITIONS = POSITIONS_2POS
-MODALITIES = ("acc", "gyro")
-AXES = ("x", "y", "z")
+
 
 def build_channels(positions: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(
@@ -48,7 +57,8 @@ def build_channels(positions: tuple[str, ...]) -> tuple[str, ...]:
         for axis in AXES
     )
 
-CHANNELS = build_channels(POSITIONS_2POS)
+
+CHANNELS = get_channels("2pos")
 ACTIVITY_CODES = tuple(range(1, 8))
 ACTIVITY_NAMES = (
     "Walking",
@@ -103,11 +113,10 @@ class PreparationConfig:
 
     @property
     def channels(self) -> tuple[str, ...]:
-        if self.sensor_mode == "3pos":
-            return build_channels(POSITIONS_3POS)
-        return build_channels(POSITIONS_2POS)
+        return get_channels(self.sensor_mode)
 
     def validate(self) -> None:
+        validate_sensor_mode(self.sensor_mode)
         if self.fs <= 0:
             raise ValueError("fs phải lớn hơn 0.")
         if not 0 < self.gap_threshold_sec <= 1.0:
@@ -132,7 +141,6 @@ class PreparationConfig:
             raise ValueError("Dải band-pass không hợp lệ so với Nyquist.")
         if self.filter_order < 1:
             raise ValueError("filter_order phải >= 1.")
-
 
 def _norm_key(value: object) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value).strip().lower())
@@ -159,26 +167,8 @@ def _resolve_column(column_map: dict[str, str], candidates: Iterable[str], requi
 
 
 def _channel_column_candidates(channel: str) -> tuple[str, ...]:
-    """Return known FoG-STAR column aliases for one canonical channel.
-
-    Canonical channels use ankleL/ankleR + acc/gyro + x/y/z. Some
-    per-recording exports instead use AnkleL_Acc_Forward_mg naming.
-    """
-    position, modality, axis = channel.split("_")
-    position_aliases = {
-        "ankleL": ("AnkleL",),
-        "ankleR": ("AnkleR",),
-        "back": ("Back", "LowerBack", "Trunk"),
-    }[position]
-    modality_name = {"acc": "Acc", "gyro": "Gyro"}[modality]
-    axis_name = {"x": "Forward", "y": "Vertical", "z": "Lateral"}[axis]
-    candidates = [channel]
-    suffixes = ("_mg", "_g", "") if modality == "acc" else ("_mg", "_deg_s", "_dps", "")
-    for pos_name in position_aliases:
-        for suffix in suffixes:
-            candidates.append(f"{pos_name}_{modality_name}_{axis_name}{suffix}")
-        candidates.append(f"{pos_name}_{modality_name}_{axis}")
-    return tuple(dict.fromkeys(candidates))
+    """Return known FoG-STAR column aliases for one canonical channel."""
+    return get_channel_aliases(channel)
 
 
 def _channel_scale_factor(channel: str, source_column: str) -> tuple[float, str, str]:
@@ -533,13 +523,33 @@ def _process_recording_group(
         grid_activity = _nearest_annotations(raw_t, grid_t, raw_activity, config.fs)
         grid_severity = _nearest_annotations(raw_t, grid_t, raw_severity, config.fs)
 
-        signal_valid = np.isfinite(grid_signals).all(axis=1)
-        for run_start, run_end in _contiguous_true_runs(signal_valid):
+        ankleL_finite = np.isfinite(grid_signals[:, 0:6]).all(axis=1)
+        ankleR_finite = np.isfinite(grid_signals[:, 6:12]).all(axis=1)
+        ankle_pair_finite = ankleL_finite & ankleR_finite
+        is_3pos = (config.sensor_mode == "3pos")
+        back_finite = (
+            np.isfinite(grid_signals[:, 12:18]).all(axis=1)
+            if is_3pos else np.zeros(len(grid_t), dtype=bool)
+        )
+
+        ankleL_finite = np.isfinite(grid_signals[:, 0:6]).all(axis=1)
+        ankleR_finite = np.isfinite(grid_signals[:, 6:12]).all(axis=1)
+        ankle_pair_finite = ankleL_finite & ankleR_finite
+        is_3pos = (config.sensor_mode == "3pos")
+        back_finite = (
+            np.isfinite(grid_signals[:, 12:18]).all(axis=1)
+            if is_3pos else np.zeros(len(grid_t), dtype=bool)
+        )
+
+        for run_start, run_end in _contiguous_true_runs(ankle_pair_finite):
             run_signals = grid_signals[run_start:run_end]
             run_times = grid_t[run_start:run_end]
             run_fog = grid_fog[run_start:run_end]
             run_activity = grid_activity[run_start:run_end]
             run_severity = grid_severity[run_start:run_end]
+            run_ankleL_ok = ankleL_finite[run_start:run_end]
+            run_ankleR_ok = ankleR_finite[run_start:run_end]
+            run_back_ok = back_finite[run_start:run_end]
             current_segment_id = segment_id
             segment_id += 1
             sample_annotations.append({
@@ -553,7 +563,23 @@ def _process_recording_group(
             })
             if run_signals.shape[0] < window_samples:
                 continue
-            activity_filtered, fog_filtered = _filter_segment(run_signals, config)
+
+            if not is_3pos or run_back_ok.all():
+                activity_filtered, fog_filtered = _filter_segment(run_signals, config)
+            else:
+                # Lọc 12 kênh cổ chân độc lập; với 6 kênh Back chỉ lọc trên các đoạn hữu hạn,
+                # tuyệt đối không thay mẫu Back lỗi bằng 0.
+                act_ank, fog_ank = _filter_segment(run_signals[:, 0:12], config)
+                act_back = np.full((len(run_signals), 6), np.nan, dtype=np.float32)
+                fog_back = np.full((len(run_signals), 6), np.nan, dtype=np.float32)
+                min_filter_len = max(32, int(round(1.0 * config.fs)))
+                for b_start, b_end in _contiguous_true_runs(run_back_ok):
+                    if (b_end - b_start) >= min_filter_len:
+                        sub_act, sub_fog = _filter_segment(run_signals[b_start:b_end, 12:18], config)
+                        act_back[b_start:b_end] = sub_act
+                        fog_back[b_start:b_end] = sub_fog
+                activity_filtered = np.concatenate([act_ank, act_back], axis=1)
+                fog_filtered = np.concatenate([fog_ank, fog_back], axis=1)
 
             for start in range(0, len(run_signals) - window_samples + 1, step_samples):
                 stop = start + window_samples
@@ -594,6 +620,12 @@ def _process_recording_group(
                 if activity_supervision_mask and not np.isclose(float(activity_target.sum()), 1.0, atol=1e-6):
                     raise RuntimeError("Activity soft target hợp lệ phải có tổng bằng 1.")
 
+                win_ankleL_finite = bool(run_ankleL_ok[start:stop].all())
+                win_ankleR_finite = bool(run_ankleR_ok[start:stop].all())
+                win_ankle_pair_finite = bool(win_ankleL_finite and win_ankleR_finite)
+                win_back_finite = bool(run_back_ok[start:stop].all()) if is_3pos else False
+                win_full_3pos_finite = bool(win_ankle_pair_finite and win_back_finite) if is_3pos else False
+
                 x_activity = activity_filtered[start:stop]
                 x_fog = fog_filtered[start:stop]
                 start_time = float(run_times[start])
@@ -614,6 +646,11 @@ def _process_recording_group(
                     "activity_zero_count": np.asarray(activity_zero_count, dtype=np.int16),
                     "activity_missing_count": np.asarray(activity_missing_count, dtype=np.int16),
                     "activity_unknown_count": np.asarray(activity_unknown_count, dtype=np.int16),
+                    "ankleL_finite_mask": np.asarray(win_ankleL_finite, dtype=np.bool_),
+                    "ankleR_finite_mask": np.asarray(win_ankleR_finite, dtype=np.bool_),
+                    "back_finite_mask": np.asarray(win_back_finite, dtype=np.bool_),
+                    "ankle_pair_finite_mask": np.asarray(win_ankle_pair_finite, dtype=np.bool_),
+                    "full_3pos_finite_mask": np.asarray(win_full_3pos_finite, dtype=np.bool_),
                 })
                 session_value = int(group[str(session_col)].iloc[0]) if session_col else -1
                 task_value = int(group[str(task_col)].iloc[0]) if task_col else -1
@@ -634,6 +671,11 @@ def _process_recording_group(
                     "FOG_Label_Coverage": fog_coverage,
                     "FOG_Label_Encoding": fog_label_encoding,
                     "Sensor_Units": "acc:g;gyro:deg/s",
+                    "AnkleL_Finite_Mask": win_ankleL_finite,
+                    "AnkleR_Finite_Mask": win_ankleR_finite,
+                    "Back_Finite_Mask": win_back_finite,
+                    "Ankle_Pair_Finite_Mask": win_ankle_pair_finite,
+                    "Full_3Pos_Finite_Mask": win_full_3pos_finite,
                     "Activity_Label_Coverage": activity_coverage,
                     "Activity_Zero_Samples": activity_zero_count,
                     "Activity_Missing_Samples": activity_missing_count,
@@ -858,6 +900,11 @@ def prepare_dataframe(
         "activity_zero_count": np.asarray([item["activity_zero_count"] for item in windows_all], dtype=np.int16),
         "activity_missing_count": np.asarray([item["activity_missing_count"] for item in windows_all], dtype=np.int16),
         "activity_unknown_count": np.asarray([item["activity_unknown_count"] for item in windows_all], dtype=np.int16),
+        "ankleL_finite_mask": np.asarray([item["ankleL_finite_mask"] for item in windows_all], dtype=np.bool_),
+        "ankleR_finite_mask": np.asarray([item["ankleR_finite_mask"] for item in windows_all], dtype=np.bool_),
+        "back_finite_mask": np.asarray([item["back_finite_mask"] for item in windows_all], dtype=np.bool_),
+        "ankle_pair_finite_mask": np.asarray([item["ankle_pair_finite_mask"] for item in windows_all], dtype=np.bool_),
+        "full_3pos_finite_mask": np.asarray([item["full_3pos_finite_mask"] for item in windows_all], dtype=np.bool_),
         "subject_id": np.asarray([row["Subject_ID"] for row in manifest_all], dtype=str),
         "session_id": np.asarray([row["Session_ID"] for row in manifest_all], dtype=np.int32),
         "task_id": np.asarray([row["Task_ID"] for row in manifest_all], dtype=np.int32),
@@ -881,6 +928,8 @@ def prepare_dataframe(
     events = build_ground_truth_events(sample_annotations_to_frame(arrays), config.fs)
     summary = {
         "preparation_version": PREPARATION_VERSION,
+        "sensor_mode": config.sensor_mode,
+        "sensor_schema_sha256": sensor_schema_sha256(config.sensor_mode),
         "config": asdict(config),
         "source_file": source_file,
         "n_windows": int(len(manifest)),
@@ -1003,6 +1052,8 @@ def prepare_csv_files(
         "X_activity", "X_fog", "activity_target", "y", "fog_ratio", "fog_coverage",
         "activity_coverage", "activity_supervision_mask", "activity_partial_mask", "activity_loss_weight",
         "activity_zero_count", "activity_missing_count", "activity_unknown_count",
+        "ankleL_finite_mask", "ankleR_finite_mask", "back_finite_mask",
+        "ankle_pair_finite_mask", "full_3pos_finite_mask",
         "subject_id", "session_id", "task_id", "recording_id", "segment_id", "window_id",
         "window_start_s", "window_end_s_exclusive", "window_available_time_s", "source_file",
         "sample_time_s", "sample_fog_label", "sample_activity_label", "sample_fog_severity",
@@ -1017,6 +1068,8 @@ def prepare_csv_files(
     manifest = pd.concat(all_manifest, ignore_index=True)
     summary = {
         "preparation_version": PREPARATION_VERSION,
+        "sensor_mode": config.sensor_mode,
+        "sensor_schema_sha256": sensor_schema_sha256(config.sensor_mode),
         "config": asdict(config),
         "input_files": [str(Path(p).expanduser().resolve()) for p in paths],
         "n_windows": int(len(manifest)),

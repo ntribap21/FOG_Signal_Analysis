@@ -192,7 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--activity-train-coverage", type=float, default=0.80,
                         help="Activity coverage for primary CNN supervised training mask.")
     parser.add_argument("--activity-partial-coverage", type=float, default=0.50,
-                        help="Activity coverage for optional partial-label CNN ablation mask.")
+                        help="Coverage threshold for optional partial-label CNN ablation mask.")
     parser.add_argument("--window-sec", type=float, default=2.0)
     parser.add_argument("--overlap-pct", type=float, default=50.0)
     return parser

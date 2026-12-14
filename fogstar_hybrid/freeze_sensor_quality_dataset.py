@@ -46,16 +46,13 @@ CANONICAL_N_CHANNELS = 12
 CANONICAL_N_CHANNELS_3POS = 18
 CANONICAL_N_ACTIVITIES = 7
 
-DEFAULT_CHANNEL_NAMES = [
-    "ankleL_acc_x", "ankleL_acc_y", "ankleL_acc_z",
-    "ankleL_gyro_x", "ankleL_gyro_y", "ankleL_gyro_z",
-    "ankleR_acc_x", "ankleR_acc_y", "ankleR_acc_z",
-    "ankleR_gyro_x", "ankleR_gyro_y", "ankleR_gyro_z",
-]
-DEFAULT_CHANNEL_NAMES_3POS = DEFAULT_CHANNEL_NAMES + [
-    "back_acc_x", "back_acc_y", "back_acc_z",
-    "back_gyro_x", "back_gyro_y", "back_gyro_z",
-]
+from fogstar_sensor_schema import (
+    get_channels as get_schema_channels,
+    sensor_schema_sha256 as compute_sensor_schema_sha256,
+)
+
+DEFAULT_CHANNEL_NAMES = list(get_schema_channels("2pos"))
+DEFAULT_CHANNEL_NAMES_3POS = list(get_schema_channels("3pos"))
 DEFAULT_ACTIVITY_NAMES = [
     "Walking",
     "Sit",
@@ -529,12 +526,7 @@ def freeze_dataset(
         feature_schema_sha256 = hashlib.sha256(
             json.dumps(feature_names.tolist(), ensure_ascii=False).encode("utf-8")
         ).hexdigest()
-        sensor_schema_sha256 = hashlib.sha256(
-            json.dumps(
-                {"sensor_mode": sensor_mode, "channels": channel_names.tolist()},
-                sort_keys=True,
-            ).encode("utf-8")
-        ).hexdigest()
+        sensor_schema_sha256 = compute_sensor_schema_sha256(sensor_mode)
         activity_names = (
             np.asarray(prep["activity_names"], dtype=str)
             if "activity_names" in prep.files
