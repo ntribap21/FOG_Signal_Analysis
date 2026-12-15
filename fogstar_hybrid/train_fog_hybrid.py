@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 import joblib
+from joblib import Parallel, delayed
 import numpy as np
 import pandas as pd
 import sklearn
@@ -2260,8 +2261,15 @@ def run_training(
     pooled_counts = {"tp": 0, "tn": 0, "fp": 0, "fn": 0}
     per_subject_roc_auc: list[float] = []
     started = time.time()
+    effective_n_jobs = max(1, min(int(n_jobs), len(selected_subjects)))
 
-    for fold_no, subject in enumerate(selected_subjects, start=1):
+    def _execute_outer_fold(fold_no: int, subject: str) -> dict[str, Any]:
+        if effective_n_jobs > 1:
+            os.environ["OMP_NUM_THREADS"] = "1"
+            os.environ["MKL_NUM_THREADS"] = "1"
+            os.environ["OPENBLAS_NUM_THREADS"] = "1"
+            torch.set_num_threads(1)
+
         fold_start = time.time()
         test_all_idx = np.flatnonzero(data["subject_id"] == subject)
         test_valid_idx = test_all_idx[data["sensor_valid_mask"][test_all_idx]]
@@ -2281,7 +2289,6 @@ def run_training(
         )
         tuning_table.insert(0, "held_out_subject", subject)
         tuning_table.insert(1, "outer_fold", fold_no)
-        tune_tables.append(tuning_table)
         best_params_path = output / f"outer_{fold_no:02d}_{subject}_inner_tuning.csv"
         tuning_table.to_csv(best_params_path, index=False, encoding="utf-8-sig")
         print(f"[Outer {fold_no:02d}] selected parameters: {best_params}", flush=True)
@@ -2331,16 +2338,10 @@ def run_training(
             "inner_tuning_csv": str(best_params_path),
             "elapsed_seconds": float(time.time() - fold_start),
         })
-        fold_metrics.append(metrics)
-        for key in pooled_counts:
-            pooled_counts[key] += int(metrics[key])
-        if metrics["roc_auc"] is not None:
-            per_subject_roc_auc.append(float(metrics["roc_auc"]))
+
         activity_metrics = activity_branch_metrics(test_valid_idx, p_activity_test, data)
         activity_metrics.update({"outer_fold": fold_no, "held_out_subject": subject})
-        activity_rows_branch_all.append(activity_metrics)
 
-        # Every original held-out window gets a row; A2/A3 remain unpredicted and flagged.
         row_frame = pd.DataFrame({
             "window_index": data["window_index"][test_all_idx],
             "subject_id": data["subject_id"][test_all_idx],
@@ -2395,12 +2396,10 @@ def run_training(
         for class_idx in range(7):
             row_frame.loc[local_positions, f"activity_prob_{class_idx + 1}"] = p_activity_test[:, class_idx]
         row_frame["outer_fold"] = fold_no
-        all_prediction_rows.append(row_frame)
 
         activity_rows = activity_stratum_metrics(test_valid_idx, predictions, scores, data)
         for r in activity_rows:
             r.update({"outer_fold": fold_no, "held_out_subject": subject})
-        activity_rows_all.extend(activity_rows)
 
         event_summary, event_rows, predicted_event_rows = evaluate_events_for_subject(
             subject, data, test_all_idx, test_valid_idx, predictions,
@@ -2408,9 +2407,6 @@ def run_training(
             iou_thresholds=trainer_config.event_iou_thresholds,
         )
         event_summary["outer_fold"] = fold_no
-        event_summaries.append(event_summary)
-        event_rows_all.extend(event_rows)
-        predicted_event_rows_all.extend(predicted_event_rows)
 
         print(
             f"[Outer {fold_no:02d}] GM={metrics['geometric_mean']} | "
@@ -2419,9 +2415,47 @@ def run_training(
             f"unassessable={event_summary['episodes_fully_sensor_invalid'] + event_summary['episodes_partially_sensor_invalid']}",
             flush=True,
         )
-        (output / "fold_metrics_partial.json").write_text(
-            json.dumps(fold_metrics, indent=2, ensure_ascii=False, default=_json_default), encoding="utf-8"
+        return {
+            "metrics": metrics,
+            "tuning_table": tuning_table,
+            "row_frame": row_frame,
+            "activity_metrics": activity_metrics,
+            "activity_rows": activity_rows,
+            "event_summary": event_summary,
+            "event_rows": event_rows,
+            "predicted_event_rows": predicted_event_rows,
+        }
+
+    if effective_n_jobs == 1:
+        fold_outputs = [
+            _execute_outer_fold(fold_no, subject)
+            for fold_no, subject in enumerate(selected_subjects, start=1)
+        ]
+    else:
+        print(f"Running {len(selected_subjects)} outer LOSO folds in parallel with joblib (n_jobs={effective_n_jobs})...", flush=True)
+        fold_outputs = Parallel(n_jobs=effective_n_jobs, backend="loky")(
+            delayed(_execute_outer_fold)(fold_no, subject)
+            for fold_no, subject in enumerate(selected_subjects, start=1)
         )
+
+    for out_item in fold_outputs:
+        m = out_item["metrics"]
+        fold_metrics.append(m)
+        tune_tables.append(out_item["tuning_table"])
+        all_prediction_rows.append(out_item["row_frame"])
+        activity_rows_branch_all.append(out_item["activity_metrics"])
+        activity_rows_all.extend(out_item["activity_rows"])
+        event_summaries.append(out_item["event_summary"])
+        event_rows_all.extend(out_item["event_rows"])
+        predicted_event_rows_all.extend(out_item["predicted_event_rows"])
+        for key in pooled_counts:
+            pooled_counts[key] += int(m[key])
+        if m["roc_auc"] is not None:
+            per_subject_roc_auc.append(float(m["roc_auc"]))
+
+    (output / "fold_metrics_partial.json").write_text(
+        json.dumps(fold_metrics, indent=2, ensure_ascii=False, default=_json_default), encoding="utf-8"
+    )
 
     predictions_df = pd.concat(all_prediction_rows, ignore_index=True) if all_prediction_rows else pd.DataFrame()
     fold_df = pd.DataFrame([{k: v for k, v in item.items() if k != "model_metadata"} for item in fold_metrics])
@@ -2722,6 +2756,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--cnn-weight-decay", type=float, default=1e-4)
     parser.add_argument("--cnn-dropout", type=float, default=0.25)
     parser.add_argument("--device", default="auto", help="auto, cpu, cuda or cuda:0")
+    parser.add_argument("--n-jobs", type=int, default=1, help="Số worker song song bằng joblib cho các outer LOSO folds (ví dụ 6 hoặc 8)")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--c-grid", default="0.001,0.01,0.1,1,10,100", help="Expanded C grid; tune only inside inner CV")
     parser.add_argument("--gamma-grid", default="scale,auto,0.001,0.01,0.1", help="RBF gamma grid; accepts scale, auto and positive numbers")
