@@ -2174,6 +2174,7 @@ def run_training(
     device: torch.device,
     outer_subjects: Sequence[str] | None = None,
     dry_run: bool = False,
+    n_jobs: int = 1,
 ) -> dict[str, Any]:
     output = Path(output_dir)
     if output.exists() and any(output.iterdir()):
@@ -2757,7 +2758,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--cnn-dropout", type=float, default=0.25)
     parser.add_argument("--device", default="auto", help="auto, cpu, cuda or cuda:0")
     parser.add_argument("--n-jobs", type=int, default=1, help="Số worker song song bằng joblib cho các outer LOSO folds (ví dụ 6 hoặc 8)")
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seed", type=int, default=42) 
     parser.add_argument("--c-grid", default="0.001,0.01,0.1,1,10,100", help="Expanded C grid; tune only inside inner CV")
     parser.add_argument("--gamma-grid", default="scale,auto,0.001,0.01,0.1", help="RBF gamma grid; accepts scale, auto and positive numbers")
     parser.add_argument("--class-weight-grid", default="balanced,none,custom", help="SVM class weights to compare in inner CV: balanced, none, custom")
@@ -2843,7 +2844,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         device=args.device,
         subject_balanced_loss=not args.no_subject_balanced_cnn,
     )
+    if args.n_jobs < 1:
+        raise SystemExit("--n-jobs phải >= 1.")
     device = resolve_device(args.device)
+    if args.n_jobs > 1 and device.type == "cuda":
+        raise SystemExit("Chỉ dùng --n-jobs > 1 khi chạy với --device cpu.")
     outer_subjects = [x.strip() for x in args.outer_subjects.split(",") if x.strip()] if args.outer_subjects else None
     result = run_training(
         data, args.output,
@@ -2852,6 +2857,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         device=device,
         outer_subjects=outer_subjects,
         dry_run=args.dry_run,
+        n_jobs=args.n_jobs,
     )
     print(json.dumps(result if args.dry_run else {
         "status": result["status"],
