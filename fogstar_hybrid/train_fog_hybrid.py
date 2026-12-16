@@ -237,7 +237,7 @@ def load_frozen_dataset(
         raise ValueError("Frozen manifest phải xác nhận imputer_scaler_cfs_fitted=false.")
     if expected_dataset_version:
         if expected_dataset_version == SUPPORTED_DATASET_VERSION:
-            allowed_versions = {SUPPORTED_DATASET_VERSION, *SUPPORTED_DATASET_VERSIONS_3POS}
+            allowed_versions = {SUPPORTED_DATASET_VERSION, "fogstar-sensor-quality-dataset-2pos-matched-v2.1.0", *SUPPORTED_DATASET_VERSIONS_3POS}
             if dataset_version not in allowed_versions:
                 raise ValueError(
                     f"Dataset version không khớp: cần một trong {sorted(allowed_versions)}, nhận {dataset_version!r}."
@@ -269,7 +269,7 @@ def load_frozen_dataset(
     expected_n_features = 1434 if is_3pos else 944
     expected_channels = np.asarray(CHANNELS_3POS if is_3pos else CHANNELS_2POS, dtype=str)
 
-    is_canonical_2pos = (dataset_version == SUPPORTED_DATASET_VERSION)
+    is_canonical_2pos = ((dataset_version == SUPPORTED_DATASET_VERSION)) and (dataset_version != "fogstar-sensor-quality-dataset-2pos-matched-v2.1.0")
     if require_canonical_shape and is_canonical_2pos:
         expected_subjects = {f"S{i:02d}" for i in range(1, 23)}
         actual_subjects = set(subjects.tolist())
@@ -435,8 +435,14 @@ def load_frozen_dataset(
         if int(sensor_summary.get("n_a3_uncertain_windows", actual_a3)) != actual_a3:
             raise ValueError("n_a3_uncertain_windows trong manifest không khớp quality class.")
         
-        is_canonical_2pos = require_canonical_shape and (dataset_version == SUPPORTED_DATASET_VERSION)
-        if is_canonical_2pos and (int(sensor_valid.sum()), actual_a2, actual_a3) != (5026, 299, 1):
+        is_canonical_2pos = (require_canonical_shape and (dataset_version == SUPPORTED_DATASET_VERSION)) and (dataset_version != "fogstar-sensor-quality-dataset-2pos-matched-v2.1.0")
+        if dataset_version == "fogstar-sensor-quality-dataset-2pos-matched-v2.1.0":
+            if (int(sensor_valid.sum())) != 4775 or (actual_a2) != 551 or (actual_a3) != 0:
+                raise ValueError(
+                    "Sensor quality counts không khớp 2pos-matched-v2.1.0: "
+                    f"valid={int(sensor_valid.sum())}, A2={actual_a2}, A3={actual_a3}."
+                )
+        elif is_canonical_2pos and (int(sensor_valid.sum()), actual_a2, actual_a3) != (5026, 299, 1):
             raise ValueError(
                 "Sensor quality counts không khớp frozen v1.0.2 đã chốt: "
                 f"valid={int(sensor_valid.sum())}, A2={actual_a2}, A3={actual_a3}."
