@@ -1,4 +1,5 @@
 from __future__ import annotations
+import ast
 import csv
 import io
 import json
@@ -11,7 +12,7 @@ import numpy as np
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from PySide6.QtCore import Qt, QThread, Signal, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QListWidget, QListWidgetItem, QPushButton, QLabel, QComboBox,
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
 RATE_METRICS = [
     'sensitivity', 'specificity', 'geometric_mean', 'ppv', 'npv',
     'accuracy', 'fog_f1', 'balanced_accuracy', 'youden_index',
+    'macro_roc_auc', 'pooled_roc_auc',
 ]
 COUNTS = ['TP', 'FP', 'FN', 'TN']
 LABELS = {
@@ -34,10 +36,14 @@ LABELS = {
     'fog_f1': 'FOG F1',
     'balanced_accuracy': 'Balanced accuracy',
     'youden_index': 'Youden index',
+    'macro_roc_auc': 'Macro ROC-AUC',
+    'pooled_roc_auc': 'Pooled ROC-AUC',
     'TP': 'TP', 'FP': 'FP', 'FN': 'FN', 'TN': 'TN',
 }
-COLORS = ['#2563eb', '#f97316', '#059669', '#9333ea',
-          '#dc2626', '#0891b2', '#a16207', '#db2777']
+COLORS = [
+    '#2563eb', '#f97316', '#059669', '#9333ea',
+    '#dc2626', '#0891b2', '#a16207', '#db2777',
+]
 
 
 @dataclass
@@ -51,9 +57,11 @@ class FoldInfo:
     fog_f1: float | None
     ppv: float | None = None
     roc_auc: float | None = None
+    pr_auc: float | None = None
     c_val: float | None = None
     gamma_val: str | float | None = None
     threshold: float | None = None
+    median_filter_size: int | None = None
     inner_gm_fold_mean: float | None = None
     inner_gm_pooled: float | None = None
     cfs_enabled: bool = False
@@ -72,6 +80,7 @@ class Run:
     shap_data: list = field(default_factory=list)
     fold_infos: list = field(default_factory=list)
     feature_names: list = field(default_factory=list)
+    roc_data: dict = field(default_factory=dict)
 
     @property
     def n(self):
@@ -104,6 +113,11 @@ def metrics(counts):
         fog_f1=div(2 * tp, 2 * tp + fp + fn),
         balanced_accuracy=(sensitivity + specificity) / 2,
         youden_index=sensitivity + specificity - 1,
+        macro_roc_auc=float('nan'),
+        pooled_roc_auc=float('nan'),
+        median_roc_auc=float('nan'),
+        macro_pr_auc=float('nan'),
+        pooled_pr_auc=float('nan'),
     )
 
 
@@ -115,6 +129,105 @@ def _safe_float(v):
         return f if math.isfinite(f) else None
     except (ValueError, TypeError):
         return None
+
+
+def _compute_roc_from_predictions_csv(raw_csv_text: str, n_grid: int = 200) -> dict:
+    from sklearn.metrics import roc_curve, roc_auc_score, average_precision_score
+
+    by_subj: dict[str, tuple[list[int], list[float]]] = {}
+    y_all: list[int] = []
+    s_all: list[float] = []
+    sig_type = ''
+
+    for r in csv.DictReader(io.StringIO(raw_csv_text)):
+        if 'sensor_valid_mask' in r:
+            vm = str(r.get('sensor_valid_mask', '')).strip().lower()
+            if vm not in ('true', '1', '1.0'):
+                continue
+        y_raw = r.get('y_true')
+        s_raw = r.get('decision_signal')
+        if s_raw in (None, ''):
+            s_raw = r.get('normalized_decision_score')
+        if s_raw in (None, ''):
+            s_raw = r.get('decision_score')
+        if not sig_type:
+            sig_type = str(r.get('decision_signal_type', '')).strip()
+        if y_raw in (None, '') or s_raw in (None, ''):
+            continue
+        try:
+            yi = int(float(y_raw))
+            sf = float(s_raw)
+        except (ValueError, TypeError):
+            continue
+        if not math.isfinite(sf):
+            continue
+        subj = str(r.get('subject_id', '')).strip() or 'ALL'
+        if subj not in by_subj:
+            by_subj[subj] = ([], [])
+        by_subj[subj][0].append(yi)
+        by_subj[subj][1].append(sf)
+        y_all.append(yi)
+        s_all.append(sf)
+
+    if len(y_all) == 0 or len(set(y_all)) < 2:
+        return {}
+
+    mean_fpr = np.linspace(0.0, 1.0, n_grid)
+    interp_tprs = []
+    per_subject_auc: dict[str, float | None] = {}
+    per_subject_ap: dict[str, float | None] = {}
+
+    for subj in sorted(by_subj):
+        ys = np.asarray(by_subj[subj][0], dtype=int)
+        ss = np.asarray(by_subj[subj][1], dtype=float)
+        if np.unique(ys).size < 2:
+            per_subject_auc[subj] = None
+            per_subject_ap[subj] = None
+            continue
+        fpr, tpr, _ = roc_curve(ys, ss)
+        tpr_i = np.interp(mean_fpr, fpr, tpr)
+        tpr_i[0] = 0.0
+        interp_tprs.append(tpr_i)
+        per_subject_auc[subj] = float(roc_auc_score(ys, ss))
+        per_subject_ap[subj] = float(average_precision_score(ys, ss))
+
+    if interp_tprs:
+        tprs_arr = np.vstack(interp_tprs)
+        mean_tpr = tprs_arr.mean(axis=0)
+        mean_tpr[-1] = 1.0
+        std_tpr = tprs_arr.std(axis=0, ddof=1) if len(interp_tprs) > 1 else np.zeros_like(mean_tpr)
+    else:
+        mean_tpr = np.full_like(mean_fpr, np.nan)
+        std_tpr = np.zeros_like(mean_fpr)
+
+    y_all_arr = np.asarray(y_all, dtype=int)
+    s_all_arr = np.asarray(s_all, dtype=float)
+    pooled_fpr, pooled_tpr, _ = roc_curve(y_all_arr, s_all_arr)
+    pooled_auc = float(roc_auc_score(y_all_arr, s_all_arr))
+    pooled_ap = float(average_precision_score(y_all_arr, s_all_arr))
+
+    valid_aucs = [v for v in per_subject_auc.values() if v is not None]
+    valid_aps = [v for v in per_subject_ap.values() if v is not None]
+
+    return {
+        'source': 'predictions_csv',
+        'signal_type': sig_type or 'decision_signal',
+        'n_valid_windows': len(y_all_arr),
+        'n_defined_subjects': len(valid_aucs),
+        'macro_roc_auc': float(np.mean(valid_aucs)) if valid_aucs else float('nan'),
+        'std_roc_auc': float(np.std(valid_aucs, ddof=1)) if len(valid_aucs) > 1 else 0.0,
+        'median_roc_auc': float(np.median(valid_aucs)) if valid_aucs else float('nan'),
+        'macro_pr_auc': float(np.mean(valid_aps)) if valid_aps else float('nan'),
+        'pooled_roc_auc': pooled_auc,
+        'pooled_pr_auc': pooled_ap,
+        'mean_fpr': mean_fpr,
+        'mean_tpr': mean_tpr,
+        'std_tpr': std_tpr,
+        'pooled_fpr': pooled_fpr,
+        'pooled_tpr': pooled_tpr,
+        'per_subject_auc': per_subject_auc,
+        'per_subject_ap': per_subject_ap,
+    }
 
 
 def _load_hybrid_run(name, parent, root, summary, read_json, read_bytes, path, archive):
@@ -130,7 +243,7 @@ def _load_hybrid_run(name, parent, root, summary, read_json, read_bytes, path, a
     c_cfg = summary.get('cnn_config') or {}
     settings = {
         'model_type': 'hybrid_cnn_svm',
-        'model_name': f"FoG-STAR Hybrid ({summary.get('trainer_version', '0.1.1')})",
+        'model_name': f"FoG-STAR Hybrid ({summary.get('trainer_version', '0.1.3')})",
         'evaluation': 'loso',
         'trainer_version': summary.get('trainer_version'),
         'cfs': True,
@@ -156,8 +269,23 @@ def _load_hybrid_run(name, parent, root, summary, read_json, read_bytes, path, a
         pass
 
     fold_infos, feat_names = [], []
+    med_sizes = []
     try:
         raw_folds = read_bytes(root + 'outer_loso_fold_metrics.csv').decode('utf-8-sig')
+        # Đọc danh sách đặc trưng CFS trực tiếp từ fold_metrics_partial.json (chạy được cả với ZIP và thư mục)
+        partial_cfs_by_subj = {}
+        try:
+            raw_partial = read_bytes(root + 'fold_metrics_partial.json').decode('utf-8-sig')
+            partial_list = json.loads(raw_partial)
+            if isinstance(partial_list, list):
+                for entry in partial_list:
+                    s_id = str(entry.get('held_out_subject', '')).strip()
+                    meta = entry.get('model_metadata') or {}
+                    sel_names = meta.get('selected_feature_names')
+                    if s_id and isinstance(sel_names, list) and sel_names:
+                        partial_cfs_by_subj[s_id] = [str(x) for x in sel_names]
+        except Exception:
+            pass
         for r in csv.DictReader(io.StringIO(raw_folds)):
             fold_no = int(float(r.get('outer_fold', 0) or 0))
             subj = str(r.get('held_out_subject', '')).strip()
@@ -175,7 +303,26 @@ def _load_hybrid_run(name, parent, root, summary, read_json, read_bytes, path, a
                 except Exception:
                     sel_params = {}
             k_val = int(sel_params.get('k', 0) or 0)
-            cfs_features = []
+            med_val = sel_params.get('median_filter_size')
+            if med_val is not None:
+                try:
+                    med_val = int(med_val)
+                    med_sizes.append(med_val)
+                except (ValueError, TypeError):
+                    med_val = None
+
+            cfs_features = list(partial_cfs_by_subj.get(subj, []))
+            if not cfs_features and archive is None:
+                jb_path = (path / root / 'models' / f'outer_{fold_no:02d}_{subj}.joblib') if root else (path / 'models' / f'outer_{fold_no:02d}_{subj}.joblib')
+                if jb_path.is_file():
+                    try:
+                        import joblib
+                        bundle = joblib.load(jb_path)
+                        cfs_features = list(bundle.get('selected_feature_names', []))
+                        if not feat_names and 'imputer' in bundle and hasattr(bundle['imputer'], 'feature_names_in_'):
+                            feat_names = list(bundle['imputer'].feature_names_in_)
+                    except Exception:
+                        pass
             if archive is None:
                 jb_path = (path / root / 'models' / f'outer_{fold_no:02d}_{subj}.joblib') if root else (path / 'models' / f'outer_{fold_no:02d}_{subj}.joblib')
                 if jb_path.is_file():
@@ -189,19 +336,62 @@ def _load_hybrid_run(name, parent, root, summary, read_json, read_bytes, path, a
                         pass
             in_mean, in_pool = inner_best.get(subj, (None, None))
             fold_infos.append(FoldInfo(
-                fold_name=fold_dir, subject=subj, sensitivity=sens, specificity=spec,
-                geometric_mean=gm_val, balanced_accuracy=bacc,
-                fog_f1=_safe_float(r.get('f1')), ppv=_safe_float(r.get('precision_ppv')),
-                roc_auc=_safe_float(r.get('roc_auc')), c_val=_safe_float(sel_params.get('C')),
-                gamma_val=sel_params.get('gamma'), threshold=0.0,
-                inner_gm_fold_mean=in_mean, inner_gm_pooled=in_pool,
+                fold_name=fold_dir,
+                subject=subj,
+                sensitivity=sens,
+                specificity=spec,
+                geometric_mean=gm_val,
+                balanced_accuracy=bacc,
+                fog_f1=_safe_float(r.get('f1')),
+                ppv=_safe_float(r.get('precision_ppv')),
+                roc_auc=_safe_float(r.get('roc_auc')),
+                pr_auc=_safe_float(r.get('average_precision')),
+                c_val=_safe_float(sel_params.get('C')),
+                gamma_val=sel_params.get('gamma'),
+                threshold=_safe_float(r.get('applied_decision_threshold', sel_params.get('threshold'))),
+                median_filter_size=med_val,
+                inner_gm_fold_mean=in_mean,
+                inner_gm_pooled=in_pool,
                 cfs_enabled=(0 < k_val < int(summary.get('n_features', 944) or 944)),
                 cfs_features=cfs_features,
             ))
     except Exception as exc:
         warnings.append(f'Không đọc được outer_loso_fold_metrics.csv: {exc}')
 
-    return Run(title, str(path.resolve()), root, values, settings, config, warnings, [], fold_infos, feat_names)
+    if med_sizes:
+        unique_meds = sorted(set(med_sizes))
+        settings['median_filter_summary'] = '/'.join(str(m) for m in unique_meds) + ' (inner-CV)'
+    elif t_cfg.get('median_filter_grid'):
+        settings['median_filter_summary'] = '/'.join(str(m) for m in t_cfg['median_filter_grid']) + ' (grid)'
+
+    # Đọc ROC & AUC từ outer_loso_predictions.csv
+    roc_data = {}
+    try:
+        raw_preds = read_bytes(root + 'outer_loso_predictions.csv').decode('utf-8-sig')
+        roc_data = _compute_roc_from_predictions_csv(raw_preds)
+    except Exception:
+        roc_data = {}
+
+    if roc_data:
+        values['macro_roc_auc'] = roc_data.get('macro_roc_auc', float('nan'))
+        values['median_roc_auc'] = roc_data.get('median_roc_auc', float('nan'))
+        values['pooled_roc_auc'] = roc_data.get('pooled_roc_auc', float('nan'))
+        values['macro_pr_auc'] = roc_data.get('macro_pr_auc', float('nan'))
+        values['pooled_pr_auc'] = roc_data.get('pooled_pr_auc', float('nan'))
+    else:
+        macro_sum = summary.get('outer_window_metrics_macro_subject') or {}
+        m_auc = _safe_float(macro_sum.get('mean_subject_roc_auc_both_classes_only'))
+        if m_auc is not None:
+            values['macro_roc_auc'] = m_auc
+        valid_aucs = [fi.roc_auc for fi in fold_infos if fi.roc_auc is not None]
+        valid_aps = [fi.pr_auc for fi in fold_infos if fi.pr_auc is not None]
+        if valid_aucs:
+            values['macro_roc_auc'] = float(np.mean(valid_aucs))
+            values['median_roc_auc'] = float(np.median(valid_aucs))
+        if valid_aps:
+            values['macro_pr_auc'] = float(np.mean(valid_aps))
+
+    return Run(title, str(path.resolve()), root, values, settings, config, warnings, [], fold_infos, feat_names, roc_data)
 
 
 def load_runs(path):
@@ -222,7 +412,7 @@ def load_runs(path):
         def read_bytes(name):
             if archive:
                 if archive.getinfo(archive_names[name]).file_size > 256 * 1024 * 1024:
-                    raise ValueError('File SHAP quá lớn.')
+                    raise ValueError('File quá lớn (>256 MB).')
                 return archive.read(archive_names[name])
             return (path / name).read_bytes()
 
@@ -239,8 +429,10 @@ def load_runs(path):
 
         summaries = [n for n in names if PurePosixPath(n).name in ('loso_summary.json', 'training_summary.json')]
         if not summaries:
-            summaries = [n for n in names if PurePosixPath(n).name == 'metrics.json'
-                         and not any(p.startswith('fold_') for p in PurePosixPath(n).parts[:-1])]
+            summaries = [
+                n for n in names if PurePosixPath(n).name == 'metrics.json'
+                and not any(p.startswith('fold_') for p in PurePosixPath(n).parts[:-1])
+            ]
         if not summaries:
             raise ValueError('Không tìm thấy loso_summary.json, training_summary.json hoặc metrics.json ở gốc kết quả.')
 
@@ -303,7 +495,7 @@ def load_runs(path):
                 sel_params = fm.get('selected_parameters') or {}
                 cfs_list = fm.get('cfs_selected_features')
                 cfs_enabled = bool(fm.get('cfs_enabled') or settings.get('cfs') or (isinstance(cfs_list, list) and len(cfs_list) > 0))
-                
+
                 fold_infos.append(FoldInfo(
                     fold_name=fold_dir,
                     subject=subj,
@@ -314,6 +506,7 @@ def load_runs(path):
                     fog_f1=_safe_float(fm.get('fog_f1')),
                     ppv=_safe_float(fm.get('ppv')),
                     roc_auc=_safe_float(fm.get('roc_auc')),
+                    pr_auc=_safe_float(fm.get('average_precision', fm.get('pr_auc'))),
                     c_val=_safe_float(sel_params.get('C')),
                     gamma_val=sel_params.get('gamma'),
                     threshold=_safe_float(fm.get('decision_threshold', sel_params.get('decision_threshold'))),
@@ -322,6 +515,17 @@ def load_runs(path):
                     cfs_enabled=cfs_enabled,
                     cfs_features=list(cfs_list) if isinstance(cfs_list, list) else [],
                 ))
+
+            valid_aucs = [fi.roc_auc for fi in fold_infos if fi.roc_auc is not None]
+            valid_aps = [fi.pr_auc for fi in fold_infos if fi.pr_auc is not None]
+            if valid_aucs:
+                values['macro_roc_auc'] = float(np.mean(valid_aucs))
+                values['median_roc_auc'] = float(np.median(valid_aucs))
+            if valid_aps:
+                values['macro_pr_auc'] = float(np.mean(valid_aps))
+            saved_auc = _safe_float(saved.get('roc_auc'))
+            if saved_auc is not None:
+                values['pooled_roc_auc'] = saved_auc
 
             runs.append(Run(title, str(path.resolve()), root, values, settings, config, warnings, shap_data, fold_infos, feat_names))
         return runs
@@ -402,18 +606,25 @@ def shap_units(data):
 def model_label(run):
     base = run.settings.get('model_name') or ('Random Forest' if run.settings.get('model_type') == 'rf' else 'SVM')
     extras = []
-    if run.settings.get('cfs'):
+    if run.settings.get('calibration_mode'):
+        extras.append(str(run.settings['calibration_mode']))
+    if run.settings.get('k_grid'):
+        extras.append('k=' + '/'.join(str(k) for k in run.settings['k_grid']))
+    elif run.settings.get('cfs'):
         extras.append(f"CFS≤{run.settings.get('cfs_max_features', 30)}")
     if run.settings.get('selection_metric'):
         extras.append(str(run.settings.get('selection_metric')).upper())
+    med_sum = run.settings.get('median_filter_summary')
     med = run.settings.get('median_filter_window') or (run.settings.get('versions') or {}).get('median_filter')
-    if med and int(med) > 1:
+    if med_sum:
+        extras.append(f'Med {med_sum}')
+    elif med and int(med) > 1:
         extras.append(f'Med{int(med)}')
     return base + (' [' + ', '.join(extras) + ']' if extras else '')
 
 
 def fig_base(title):
-    f = Figure(figsize=(12, 6), dpi=100, layout='constrained')
+    f = Figure(figsize=(12, 6), dpi=100, layout='constrained', facecolor='#ffffff')
     f.suptitle(title, fontsize=13, fontweight='bold', color='#183153')
     return f
 
@@ -555,15 +766,20 @@ def grouped_chart(runs, keys, title, percent=False, delta=False, baseline=None):
     for i, r in enumerate(runs):
         v = np.array([r.values.get(k, float('nan')) for k in keys], float)
         if delta and baseline:
-            v -= np.array([baseline.values.get(k, float('nan')) for k in keys])
+            v -= np.array([baseline.values.get(k, float('nan')) for k in keys], float)
         if percent:
             v *= 100
-        bars = ax.bar(x - 0.4 + width / 2 + i * width, v, width, label=r.name, color=COLORS[i % len(COLORS)])
+        bars = ax.bar(x - 0.4 + width / 2 + i * width, np.nan_to_num(v, nan=0.0), width, label=r.name, color=COLORS[i % len(COLORS)])
         if n <= 6:
             for bar, value in zip(bars, v):
                 if np.isfinite(value):
-                    ax.annotate(f'{value:+.1f}' if delta else (f'{value:.1f}' if percent else f'{value:,.0f}'), (bar.get_x() + bar.get_width() / 2, value), xytext=(0, 4 if value >= 0 else -12), textcoords='offset points', ha='center', fontsize=8)
-    ax.set_xticks(x, [LABELS.get(k, k) for k in keys], rotation=15 if len(keys) > 5 else 0)
+                    ax.annotate(
+                        f'{value:+.1f}' if delta else (f'{value:.1f}' if percent else f'{value:,.0f}'),
+                        (bar.get_x() + bar.get_width() / 2, value),
+                        xytext=(0, 4 if value >= 0 else -12),
+                        textcoords='offset points', ha='center', fontsize=8,
+                    )
+    ax.set_xticks(x, [LABELS.get(k, k) for k in keys], rotation=20 if len(keys) > 5 else 0, ha='right' if len(keys) > 5 else 'center')
     ax.set_ylabel('Percentage points' if percent and delta else ('Percent (%)' if percent else 'Windows'))
     if percent and not delta:
         ax.set_ylim(min(-5, ax.get_ylim()[0]), 110)
@@ -571,6 +787,88 @@ def grouped_chart(runs, keys, title, percent=False, delta=False, baseline=None):
     ax.grid(axis='y', alpha=0.2)
     ax.set_axisbelow(True)
     ax.legend(loc='upper left', bbox_to_anchor=(1.01, 1), fontsize=9)
+    return f
+
+
+def roc_comparison_chart(runs, mode='mean_loso', show_std=True):
+    from sklearn.metrics import roc_curve, auc
+
+    if mode == 'per_subject':
+        subjects = sorted({fi.subject for r in runs for fi in r.fold_infos if fi.roc_auc is not None})
+        if not subjects:
+            return fig_base('Chưa có dữ liệu ROC-AUC theo từng bệnh nhân')
+        f = fig_base('So sánh ROC-AUC theo từng bệnh nhân (các đối tượng có cả FOG & Non-FOG)')
+        ax = f.subplots()
+        n = max(len(runs), 1)
+        width = 0.8 / n
+        x = np.arange(len(subjects))
+        for i, r in enumerate(runs):
+            by_sub = {fi.subject: fi.roc_auc for fi in r.fold_infos}
+            v = np.array([by_sub.get(s) if by_sub.get(s) is not None else np.nan for s in subjects], float)
+            bars = ax.bar(x - 0.4 + width / 2 + i * width, np.nan_to_num(v, nan=0.0), width, label=r.name, color=COLORS[i % len(COLORS)])
+            if n <= 4:
+                for bar, val in zip(bars, v):
+                    if np.isfinite(val):
+                        ax.annotate(f'{val:.2f}', (bar.get_x() + bar.get_width() / 2, val), xytext=(0, 3), textcoords='offset points', ha='center', fontsize=7.5)
+        ax.axhline(0.85, color='#64748b', linestyle='--', linewidth=1.0, alpha=0.7)
+        ax.set_xticks(x, subjects)
+        ax.set_ylabel('ROC-AUC')
+        ax.set_ylim(0.45, 1.05)
+        ax.grid(axis='y', alpha=0.25)
+        ax.set_axisbelow(True)
+        ax.legend(loc='upper left', bbox_to_anchor=(1.01, 1), fontsize=9)
+        return f
+
+    title = (
+        'Mean LOSO ROC Curve (±1 SD trên các bệnh nhân có FOG)'
+        if mode == 'mean_loso'
+        else 'Pooled ROC Curve (trên toàn bộ cửa sổ sensor-valid)'
+    )
+    f = fig_base(title)
+    ax = f.subplots()
+    plotted = 0
+    for i, r in enumerate(runs):
+        color = COLORS[i % len(COLORS)]
+        rd = r.roc_data
+        if rd:
+            if mode == 'mean_loso' and np.isfinite(rd['mean_tpr']).any():
+                ax.plot(
+                    rd['mean_fpr'], rd['mean_tpr'], color=color, linewidth=2.2,
+                    label=f"{r.name} (Mean={rd['macro_roc_auc']:.4f} ± {rd['std_roc_auc']:.4f}, Med={rd['median_roc_auc']:.4f})",
+                )
+                if show_std and np.isfinite(rd['std_tpr']).any():
+                    hi = np.minimum(rd['mean_tpr'] + rd['std_tpr'], 1.0)
+                    lo = np.maximum(rd['mean_tpr'] - rd['std_tpr'], 0.0)
+                    ax.fill_between(rd['mean_fpr'], lo, hi, color=color, alpha=0.12)
+                plotted += 1
+            elif mode == 'pooled' and len(rd.get('pooled_fpr', [])) > 0:
+                ax.plot(
+                    rd['pooled_fpr'], rd['pooled_tpr'], color=color, linewidth=2.2,
+                    label=f"{r.name} (Pooled AUC={rd['pooled_roc_auc']:.4f}, PR-AUC={rd['pooled_pr_auc']:.4f})",
+                )
+                plotted += 1
+        elif r.shap_data:
+            y_true, scores = [], []
+            for data in r.shap_data:
+                for sample, score in zip(data.samples, data.scores):
+                    y_true.append(int(sample['Binary_Label']))
+                    scores.append(float(score))
+            if len(set(y_true)) >= 2:
+                fpr, tpr, _ = roc_curve(np.asarray(y_true, int), np.asarray(scores, float))
+                ax.plot(fpr, tpr, color=color, linewidth=2.0, linestyle='-.', label=f'{r.name} [SHAP] (AUC={auc(fpr, tpr):.4f})')
+                plotted += 1
+
+    if plotted == 0:
+        return fig_base('Chưa có dữ liệu outer_loso_predictions.csv hoặc SHAP đủ 2 lớp để vẽ ROC')
+
+    ax.plot([0, 1], [0, 1], linestyle='--', color='#64748b', linewidth=1.2, label='Random (AUC = 0.5000)')
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.02)
+    ax.set_xlabel('False Positive Rate (1 − Specificity)')
+    ax.set_ylabel('True Positive Rate (Sensitivity)')
+    ax.grid(alpha=0.25)
+    ax.set_axisbelow(True)
+    ax.legend(loc='lower right', fontsize=8.5, facecolor='#ffffff', framealpha=0.92)
     return f
 
 
@@ -662,7 +960,7 @@ def gm_inner_vs_outer_chart(run):
 def cfs_frequency_chart(run, top_k=30, sort_order='High → Low'):
     folds_with_cfs = [fi for fi in run.fold_infos if fi.cfs_features]
     if not folds_with_cfs:
-        return fig_base(f'{run.name} • Chưa có danh sách cfs_selected_features (Hãy bật --cfs khi chạy train_fog.py)')
+        return fig_base(f'{run.name} • Chưa có danh sách cfs_selected_features (Hãy giải nén thư mục có models/*.joblib hoặc bật --cfs)')
     counts = {}
     for fi in folds_with_cfs:
         for feat in fi.cfs_features:
@@ -754,25 +1052,165 @@ class NumericItem(QTableWidgetItem):
         return super().__lt__(other)
 
 
+def apply_light_theme(app: QApplication):
+    """Khóa bảng màu sáng đồng bộ để không bị xung đột với Windows Dark Mode."""
+    app.setStyle('Fusion')
+    palette = QPalette()
+    palette.setColor(QPalette.Window, QColor('#f4f7fb'))
+    palette.setColor(QPalette.WindowText, QColor('#0f172a'))
+    palette.setColor(QPalette.Base, QColor('#ffffff'))
+    palette.setColor(QPalette.AlternateBase, QColor('#f1f5f9'))
+    palette.setColor(QPalette.ToolTipBase, QColor('#ffffff'))
+    palette.setColor(QPalette.ToolTipText, QColor('#0f172a'))
+    palette.setColor(QPalette.Text, QColor('#0f172a'))
+    palette.setColor(QPalette.Button, QColor('#ffffff'))
+    palette.setColor(QPalette.ButtonText, QColor('#0f172a'))
+    palette.setColor(QPalette.BrightText, QColor('#dc2626'))
+    palette.setColor(QPalette.Highlight, QColor('#2563eb'))
+    palette.setColor(QPalette.HighlightedText, QColor('#ffffff'))
+    palette.setColor(QPalette.PlaceholderText, QColor('#64748b'))
+    app.setPalette(palette)
+
+
+LIGHT_QSS = """
+QMainWindow, QWidget {
+    background-color: #f4f7fb;
+    color: #0f172a;
+    font-size: 13px;
+}
+QLabel {
+    color: #0f172a;
+    background: transparent;
+}
+QPushButton {
+    background-color: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 8px 10px;
+    text-align: left;
+    font-weight: 500;
+}
+QPushButton:hover {
+    background-color: #eff6ff;
+    border-color: #93c5fd;
+}
+QPushButton:pressed {
+    background-color: #dbeafe;
+}
+QPushButton:disabled {
+    background-color: #f1f5f9;
+    color: #94a3b8;
+}
+QListWidget {
+    background-color: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 4px;
+}
+QListWidget::item {
+    padding: 5px 6px;
+    border-radius: 4px;
+    color: #0f172a;
+}
+QListWidget::item:selected {
+    background-color: #dbeafe;
+    color: #1e3a8a;
+}
+QComboBox, QSpinBox {
+    background-color: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    padding: 5px 8px;
+}
+QComboBox QAbstractItemView {
+    background-color: #ffffff;
+    color: #0f172a;
+    selection-background-color: #dbeafe;
+    selection-color: #1e3a8a;
+}
+QCheckBox {
+    color: #0f172a;
+    spacing: 6px;
+}
+QTabWidget::pane {
+    background-color: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    top: -1px;
+}
+QTabBar::tab {
+    background-color: #e2e8f0;
+    color: #334155;
+    border: 1px solid #cbd5e1;
+    border-bottom: none;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    padding: 7px 13px;
+    margin-right: 2px;
+    font-weight: 500;
+}
+QTabBar::tab:selected {
+    background-color: #ffffff;
+    color: #1d4ed8;
+    font-weight: 700;
+}
+QTabBar::tab:hover:!selected {
+    background-color: #edf2f7;
+    color: #0f172a;
+}
+QTableWidget {
+    background-color: #ffffff;
+    alternate-background-color: #f1f5f9;
+    color: #0f172a;
+    gridline-color: #e2e8f0;
+    border: 1px solid #cbd5e1;
+    selection-background-color: #dbeafe;
+    selection-color: #1e3a8a;
+}
+QHeaderView::section {
+    background-color: #e2e8f0;
+    color: #0f172a;
+    font-weight: 600;
+    padding: 6px 8px;
+    border: none;
+    border-right: 1px solid #cbd5e1;
+    border-bottom: 1px solid #cbd5e1;
+}
+QTableCornerButton::section {
+    background-color: #e2e8f0;
+    border: none;
+    border-right: 1px solid #cbd5e1;
+    border-bottom: 1px solid #cbd5e1;
+}
+QScrollArea {
+    background-color: #ffffff;
+    border: none;
+}
+"""
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.loading = False
         self.loader = None
-        self.setWindowTitle('FOG Compare — GM & CFS Edition')
-        self.resize(1420, 840)
+        self.setWindowTitle('FOG Compare — GM, CFS & ROC-AUC Edition')
+        self.resize(1440, 860)
         self.setAcceptDrops(True)
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
         title = QLabel('FOG Compare')
-        title.setStyleSheet('font-size:24px;font-weight:700;color:#183153')
+        title.setStyleSheet('font-size:24px;font-weight:700;color:#183153;')
         layout.addWidget(title)
         split = QSplitter()
         layout.addWidget(split, 1)
         left = QWidget()
-        left.setMinimumWidth(235)
-        left.setMaximumWidth(300)
+        left.setMinimumWidth(245)
+        left.setMaximumWidth(310)
         sidebar = QVBoxLayout(left)
         self.zipbutton = QPushButton('+ Thêm ZIP')
         self.zipbutton.clicked.connect(self.add_zip)
@@ -780,7 +1218,9 @@ class MainWindow(QMainWindow):
         self.folderbutton = QPushButton('+ Thêm thư mục')
         self.folderbutton.clicked.connect(self.add_folder)
         sidebar.addWidget(self.folderbutton)
-        sidebar.addWidget(QLabel('Chọn kết quả cần xem:'))
+        lbl_pick = QLabel('Chọn kết quả cần xem:')
+        lbl_pick.setStyleSheet('font-weight:600;color:#1e293b;margin-top:6px;')
+        sidebar.addWidget(lbl_pick)
         self.list = QListWidget()
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.list.itemChanged.connect(self.refresh)
@@ -788,7 +1228,9 @@ class MainWindow(QMainWindow):
         remove = QPushButton('Bỏ mục đang chọn')
         remove.clicked.connect(self.remove)
         sidebar.addWidget(remove)
-        sidebar.addWidget(QLabel('Baseline'))
+        lbl_base = QLabel('Baseline:')
+        lbl_base.setStyleSheet('font-weight:600;color:#1e293b;margin-top:6px;')
+        sidebar.addWidget(lbl_base)
         self.baseline = QComboBox()
         self.baseline.currentIndexChanged.connect(self.refresh)
         sidebar.addWidget(self.baseline)
@@ -797,7 +1239,10 @@ class MainWindow(QMainWindow):
         content = QVBoxLayout(right)
         self.summary = QLabel('Thêm ZIP hoặc thư mục kết quả train.')
         self.summary.setWordWrap(True)
-        self.summary.setStyleSheet('padding:10px;background:#e8f0fe;border-radius:5px')
+        self.summary.setStyleSheet(
+            'padding:10px 12px;background-color:#e0edff;color:#1e3a8a;'
+            'border:1px solid #bfdbfe;border-radius:6px;font-weight:500;'
+        )
         content.addWidget(self.summary)
         self.tabs = QTabWidget()
         content.addWidget(self.tabs, 1)
@@ -831,16 +1276,55 @@ class MainWindow(QMainWindow):
 
         split.addWidget(right)
         split.setStretchFactor(1, 1)
-        self.setStyleSheet(
-            'QMainWindow{background:#f4f7fb} QPushButton{padding:8px;text-align:left} '
-            'QTableWidget{background:white;gridline-color:#e2e8f0} '
-            'QHeaderView::section{background:#e8eef7;padding:6px} QComboBox{padding:5px}'
-        )
+        self.setStyleSheet(LIGHT_QSS)
+
         self.create_gm_tab()
         self.create_cfs_tab()
         self.create_shap_tab()
-        self.create_subject_metrics_tab() # GỌI TAB MỚI TẠI ĐÂY
+        self.create_roc_tab()
+        self.create_subject_metrics_tab()
         self.refresh()
+
+    def create_roc_tab(self):
+        rocpage = QWidget()
+        roclayout = QVBoxLayout(rocpage)
+
+        controls = QHBoxLayout()
+        self.rocmode = QComboBox()
+        self.rocmode.addItems([
+            '1. Mean LOSO ROC (±1 SD, 16 bệnh nhân có FOG)',
+            '2. Pooled Decision-Signal ROC (toàn bộ cửa sổ sạch)',
+            '3. So sánh ROC-AUC theo từng bệnh nhân (Bar)',
+        ])
+        self.roc_std_cb = QCheckBox('Hiện dải ±1 SD')
+        self.roc_std_cb.setChecked(True)
+        controls.addWidget(QLabel('Chế độ ROC:'))
+        controls.addWidget(self.rocmode, 2)
+        controls.addWidget(self.roc_std_cb)
+        roclayout.addLayout(controls)
+
+        self.roc_note = QLabel()
+        self.roc_note.setWordWrap(True)
+        self.roc_note.setStyleSheet(
+            'color:#92400e;padding:8px 10px;background-color:#fff7ed;'
+            'border:1px solid #fed7aa;border-radius:5px;'
+        )
+        roclayout.addWidget(self.roc_note)
+
+        splitter = QSplitter(Qt.Vertical)
+        self.rocplot = PlotPane()
+        splitter.addWidget(self.rocplot)
+        self.roctable = QTableWidget()
+        self.roctable.setAlternatingRowColors(True)
+        self.roctable.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        splitter.addWidget(self.roctable)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 1)
+        roclayout.addWidget(splitter, 1)
+
+        self.tabs.addTab(rocpage, 'ROC curve & AUC')
+        self.rocmode.currentIndexChanged.connect(self.draw_roc)
+        self.roc_std_cb.toggled.connect(self.draw_roc)
 
     def create_subject_metrics_tab(self):
         page = QWidget()
@@ -854,7 +1338,10 @@ class MainWindow(QMainWindow):
 
         self.subj_note = QLabel()
         self.subj_note.setWordWrap(True)
-        self.subj_note.setStyleSheet('color:#4c1d95;padding:6px;background:#ede9fe;border-radius:4px')
+        self.subj_note.setStyleSheet(
+            'color:#4c1d95;padding:8px 10px;background-color:#f3e8ff;'
+            'border:1px solid #ddd6fe;border-radius:5px;'
+        )
         layout.addWidget(self.subj_note)
 
         self.subj_table = QTableWidget()
@@ -875,57 +1362,67 @@ class MainWindow(QMainWindow):
             self.subj_table.setRowCount(0)
             return
 
-        # Tìm model có GM tổng cao nhất trong các run đã nạp để gợi ý Median tối ưu
-        best_run = None
-        max_gm = -1
+        best_run, max_gm = None, -1.0
         for r in runs:
-            gm = r.values.get('geometric_mean', -1)
+            gm = r.values.get('geometric_mean', -1.0)
             if math.isfinite(gm) and gm > max_gm:
                 max_gm = gm
                 best_run = r
 
-        best_med = "N/A"
-        if best_run:
-            med_val = best_run.settings.get('median_filter_window') or (best_run.settings.get('versions') or {}).get('median_filter')
-            best_med = str(med_val) if med_val else "Không dùng"
+        def _med_text(r):
+            if r is None:
+                return 'N/A'
+            ms = r.settings.get('median_filter_summary')
+            if ms:
+                return str(ms)
+            mv = r.settings.get('median_filter_window') or (r.settings.get('versions') or {}).get('median_filter')
+            return str(mv) if mv else 'Không dùng'
 
-        curr_med = run.settings.get('median_filter_window') or (run.settings.get('versions') or {}).get('median_filter')
-        curr_med_str = str(curr_med) if curr_med else "Không dùng"
+        macro_auc = run.values.get('macro_roc_auc', float('nan'))
+        med_auc = run.values.get('median_roc_auc', float('nan'))
+        auc_txt = f'Macro ROC-AUC = {macro_auc:.4f} (Median = {med_auc:.4f})' if math.isfinite(macro_auc) else 'ROC-AUC = N/A'
 
         self.subj_note.setText(
-            f"Đang xem: {run.name} (Median filter: {curr_med_str}).\n"
-            f"Tối ưu nhất hiện tại (trong danh sách đã nạp): {best_run.name if best_run else ''} "
-            f"với Median filter = {best_med} (GM chung = {max_gm*100:.2f}%)."
+            f'Đang xem: {run.name} · Median filter: {_med_text(run)} · {auc_txt}.\n'
+            f'GM cao nhất trong danh sách: {best_run.name if best_run else "N/A"} '
+            f'(Median filter: {_med_text(best_run)} · Pooled GM = {max_gm * 100:.2f}%).'
         )
 
-        headers = ['Subject', 'Sensitivity (%)', 'Specificity (%)', 'PPV (%)', 'F1-Score (%)', 'ROC-AUC']
+        headers = ['Subject', 'Sensitivity (%)', 'Specificity (%)', 'GM (%)', 'PPV (%)', 'F1-Score (%)', 'ROC-AUC', 'PR-AUC (AP)', 'Median Win']
         self.subj_table.setSortingEnabled(False)
         self.subj_table.setRowCount(len(run.fold_infos))
         self.subj_table.setColumnCount(len(headers))
         self.subj_table.setHorizontalHeaderLabels(headers)
 
         for i, fi in enumerate(run.fold_infos):
-            # Format: (giá_trị, nhân_hệ_số, là_chuỗi_chữ)
             row_data = [
-                (fi.subject, None, True),
-                (fi.sensitivity, 100, False),
-                (fi.specificity, 100, False),
-                (fi.ppv, 100, False),
-                (fi.fog_f1, 100, False),
-                (fi.roc_auc, 1, False) # AUC thường để hệ số 0-1
+                (fi.subject, None, 'str'),
+                (fi.sensitivity, 100, 'pct'),
+                (fi.specificity, 100, 'pct'),
+                (fi.geometric_mean, 100, 'pct'),
+                (fi.ppv, 100, 'pct'),
+                (fi.fog_f1, 100, 'pct'),
+                (fi.roc_auc, 1, 'auc'),
+                (fi.pr_auc, 1, 'auc'),
+                (fi.median_filter_size, 1, 'int'),
             ]
-            
-            for j, (val, multiplier, is_string) in enumerate(row_data):
-                if is_string:
+
+            for j, (val, multiplier, kind) in enumerate(row_data):
+                if kind == 'str':
                     item = NumericItem(str(val))
                     item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-                else:
-                    if val is not None and math.isfinite(val):
-                        num = val * multiplier
-                        text = f"{num:.2f}" if multiplier == 100 else f"{num:.4f}"
-                        item = NumericItem(text, num)
+                elif val is not None and math.isfinite(float(val)):
+                    num = float(val) * multiplier
+                    if kind == 'pct':
+                        text = f'{num:.2f}'
+                    elif kind == 'auc':
+                        text = f'{num:.4f}'
                     else:
-                        item = NumericItem("N/A")
+                        text = f'{int(num)}'
+                    item = NumericItem(text, num)
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                else:
+                    item = NumericItem('N/A')
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.subj_table.setItem(i, j, item)
 
@@ -939,7 +1436,7 @@ class MainWindow(QMainWindow):
         controls = QHBoxLayout()
         self.gmmode = QComboBox()
         self.gmmode.addItems([
-            '1. Tổng hợp Pooled GM vs Sensitivity & Specificity (%)',
+            '1. Tổng hợp Pooled GM vs Sensitivity, Specificity & ROC-AUC (%)',
             '2. Outer-Test GM theo từng bệnh nhân (%)',
             '3. Đối chứng Inner SGKF GM (Bước 4–5) vs Outer Test GM (Bước 6)',
         ])
@@ -952,7 +1449,10 @@ class MainWindow(QMainWindow):
 
         self.gmnote = QLabel()
         self.gmnote.setWordWrap(True)
-        self.gmnote.setStyleSheet('color:#1e3a8a;padding:6px;background:#eff6ff;border-radius:4px')
+        self.gmnote.setStyleSheet(
+            'color:#1e3a8a;padding:8px 10px;background-color:#eff6ff;'
+            'border:1px solid #bfdbfe;border-radius:5px;'
+        )
         layout.addWidget(self.gmnote)
 
         splitter = QSplitter(Qt.Vertical)
@@ -1000,7 +1500,10 @@ class MainWindow(QMainWindow):
 
         self.cfsnote = QLabel()
         self.cfsnote.setWordWrap(True)
-        self.cfsnote.setStyleSheet('color:#065f46;padding:6px;background:#ecfdf5;border-radius:4px')
+        self.cfsnote.setStyleSheet(
+            'color:#065f46;padding:8px 10px;background-color:#ecfdf5;'
+            'border:1px solid #a7f3d0;border-radius:5px;'
+        )
         layout.addWidget(self.cfsnote)
 
         splitter = QSplitter(Qt.Vertical)
@@ -1059,7 +1562,11 @@ class MainWindow(QMainWindow):
         self.list.blockSignals(True)
         existing = [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())]
         for run in runs:
-            duplicate = next((self.list.item(i) for i in range(self.list.count()) if (self.list.item(i).data(Qt.UserRole).source, self.list.item(i).data(Qt.UserRole).root) == (run.source, run.root)), None)
+            duplicate = next(
+                (self.list.item(i) for i in range(self.list.count())
+                 if (self.list.item(i).data(Qt.UserRole).source, self.list.item(i).data(Qt.UserRole).root) == (run.source, run.root)),
+                None,
+            )
             if duplicate is not None:
                 run.name = duplicate.text()
                 duplicate.setData(Qt.UserRole, run)
@@ -1116,38 +1623,48 @@ class MainWindow(QMainWindow):
             self.table.setRowCount(0)
             for pane in [self.metricsplot, self.cmplot, self.deltaplot]:
                 pane.show_figure(fig_base('Chọn kết quả để xem'))
+            self.draw_roc()
             return
         base = runs[max(0, self.baseline.currentIndex())]
-        notes = [f'{len(runs)} kết quả · Baseline: {base.name} · {base.n:,} cửa sổ · Pooled GM: {base.values["geometric_mean"] * 100:.2f}%']
+        m_auc = base.values.get('macro_roc_auc', float('nan'))
+        p_auc = base.values.get('pooled_roc_auc', float('nan'))
+        auc_parts = []
+        if math.isfinite(m_auc):
+            auc_parts.append(f'Macro AUC: {m_auc:.4f}')
+        if math.isfinite(p_auc):
+            auc_parts.append(f'Pooled AUC: {p_auc:.4f}')
+        auc_str = (' · ' + ' · '.join(auc_parts)) if auc_parts else ''
+        notes = [f'{len(runs)} kết quả · Baseline: {base.name} · {base.n:,} cửa sổ · Pooled GM: {base.values["geometric_mean"] * 100:.2f}%{auc_str}']
         for run in runs:
             notes.extend(f'{run.name}: {warning}' for warning in run.warnings)
         if any(r.n != base.n for r in runs):
             notes.append('Số cửa sổ khác nhau: cần so sánh thêm các chỉ số tỷ lệ.')
         different = any(
             any(r.settings.get(k) != base.settings.get(k) for k in
-                ['model_type', 'evaluation', 'fixed_C', 'fixed_gamma', 'fixed_decision_threshold', 'tune', 'class_weight', 'cfs', 'selection_metric'])
+                ['model_type', 'evaluation', 'calibration_mode', 'fixed_C', 'fixed_gamma', 'tune', 'class_weight', 'cfs', 'selection_metric'])
             or any(r.config.get(k) != base.config.get(k) for k in
-                   ['controls', 'selection', 'excluded_regions', 'label_mapping'])
+                   ['dataset_version', 'controls', 'selection', 'excluded_regions', 'label_mapping'])
             for r in runs
         )
         if different:
-            notes.append('Các kết quả có cấu hình train (Weighted SVM / CFS / Selection Metric) hoặc tiền xử lý khác nhau.')
+            notes.append('Các kết quả có cấu hình train hoặc phiên bản dữ liệu khác nhau.')
         self.summary.setText('\n'.join(notes))
         self.fill_table(runs, base)
-        self.metricsplot.show_figure(grouped_chart(runs, RATE_METRICS, 'Chỉ số tổng hợp (%)', percent=True))
+        self.metricsplot.show_figure(grouped_chart(runs, RATE_METRICS, 'Chỉ số tổng hợp & ROC-AUC (%)', percent=True))
         self.cmplot.show_figure(confusion_chart(runs, self.normalize.isChecked()))
         israte = self.deltakind.currentIndex() == 1
         self.deltaplot.show_figure(grouped_chart(
             runs, RATE_METRICS if israte else ['FP', 'FN', 'TP', 'TN'],
             f'Chênh lệch so với {base.name}', percent=israte, delta=True, baseline=base))
+        self.draw_roc()
 
     def fill_table(self, runs, base):
         columns = ['Run', 'Model', 'N_Windows', 'N_Features'] + COUNTS + RATE_METRICS + [
-            'Delta_FP', 'Delta_FN', 'Delta_GM', 'Delta_sensitivity', 'FP_reduction_percent']
+            'Delta_FP', 'Delta_FN', 'Delta_GM', 'Delta_AUC', 'Delta_sensitivity', 'FP_reduction_percent']
         titles = {
             'Run': 'Kết quả', 'Model': 'Model', 'N_Windows': 'Cửa sổ', 'N_Features': 'Features (Gốc → CFS)',
             'Delta_FP': 'ΔFP', 'Delta_FN': 'ΔFN', 'Delta_GM': 'ΔGM (điểm %)',
-            'Delta_sensitivity': 'ΔSensitivity (điểm %)', 'FP_reduction_percent': 'Giảm FP (%)',
+            'Delta_AUC': 'ΔMacro AUC (điểm %)', 'Delta_sensitivity': 'ΔSensitivity (điểm %)', 'FP_reduction_percent': 'Giảm FP (%)',
         }
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(runs))
@@ -1155,11 +1672,13 @@ class MainWindow(QMainWindow):
         self.table.setHorizontalHeaderLabels([
             titles.get(c, LABELS.get(c, c)) + (' (%)' if c in RATE_METRICS else '') for c in columns])
         for i, run in enumerate(runs):
-            n_feat_raw = run.settings.get('n_features') or len(run.feature_names)
+            n_feat_raw = run.config.get('n_features') or run.settings.get('n_features') or len(run.feature_names)
             cfs_counts = [len(fi.cfs_features) for fi in run.fold_infos if fi.cfs_features]
             if cfs_counts:
                 mean_cfs = np.mean(cfs_counts)
                 feat_text = f'{n_feat_raw} → {mean_cfs:.1f}'
+            elif run.settings.get('k_grid'):
+                feat_text = f"{n_feat_raw} → k∈{run.settings['k_grid']}"
             else:
                 feat_text = f'{n_feat_raw}' if n_feat_raw else 'N/A'
             row = dict(
@@ -1171,26 +1690,28 @@ class MainWindow(QMainWindow):
                 Delta_FP=run.values['FP'] - base.values['FP'],
                 Delta_FN=run.values['FN'] - base.values['FN'],
                 Delta_GM=run.values['geometric_mean'] - base.values['geometric_mean'],
+                Delta_AUC=run.values.get('macro_roc_auc', float('nan')) - base.values.get('macro_roc_auc', float('nan')),
                 Delta_sensitivity=run.values['sensitivity'] - base.values['sensitivity'],
                 FP_reduction_percent=(base.values['FP'] - run.values['FP']) / base.values['FP'] * 100
                 if base.values['FP'] else float('nan'),
             )
             for j, column in enumerate(columns):
-                value = row[column]
+                value = row.get(column)
                 number = None
                 if column in ('Run', 'Model', 'N_Features'):
                     text = str(value)
                 elif value is None or not math.isfinite(float(value)):
                     text = 'N/A'
                 else:
-                    number = float(value) * (100 if column in RATE_METRICS or column in ('Delta_sensitivity', 'Delta_GM') else 1)
+                    scale = 100 if column in RATE_METRICS or column in ('Delta_sensitivity', 'Delta_GM', 'Delta_AUC') else 1
+                    number = float(value) * scale
                     if column in COUNTS + ['N_Windows', 'Delta_FP', 'Delta_FN']:
                         text = f'{number:+,.0f}' if column.startswith('Delta_') else f'{number:,.0f}'
                     else:
                         text = f'{number:+.2f}' if column.startswith('Delta_') else f'{number:.2f}'
                 item = NumericItem(text, number)
-                item.setTextAlignment(Qt.AlignLeft if column in ('Run', 'Model') else Qt.AlignRight | Qt.AlignVCenter)
-                if column in ['Delta_FP', 'Delta_FN', 'Delta_GM', 'Delta_sensitivity'] and number:
+                item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter if column in ('Run', 'Model', 'N_Features') else Qt.AlignRight | Qt.AlignVCenter)
+                if column in ['Delta_FP', 'Delta_FN', 'Delta_GM', 'Delta_AUC', 'Delta_sensitivity'] and number is not None and number != 0:
                     good = number < 0 if column in ['Delta_FP', 'Delta_FN'] else number > 0
                     item.setForeground(QColor('#047857' if good else '#b91c1c'))
                 self.table.setItem(i, j, item)
@@ -1199,7 +1720,7 @@ class MainWindow(QMainWindow):
 
     def refresh_gm_and_cfs_runs(self, runs):
         self._active_runs = runs
-        for combo in (self.gmrun, self.cfsrun, self.subj_run_combo): 
+        for combo in (self.gmrun, self.cfsrun, self.subj_run_combo):
             old = combo.currentData()
             combo.blockSignals(True)
             combo.clear()
@@ -1211,9 +1732,8 @@ class MainWindow(QMainWindow):
             combo.blockSignals(False)
         self.draw_gm()
         self.cfs_run_changed()
-        self.draw_subject_metrics() 
+        self.draw_subject_metrics()
 
-    # --- THÊM PHƯƠNG THỨC DRAW_GM VÀO ĐÂY ---
     def draw_gm(self, *_):
         runs = getattr(self, '_active_runs', [])
         if not runs:
@@ -1226,13 +1746,12 @@ class MainWindow(QMainWindow):
         self.gmrun.setEnabled(mode == 2)
         if mode == 0:
             self.gmnote.setText(
-                'Chế độ 1: Đối chứng Pooled Geometric Mean (GM), Sensitivity, Specificity và Balanced Accuracy giữa các mô hình '
-                '(ví dụ Weighted SVM class_weight=balanced theo Ahlrichs 2016 vs Standard SVM).'
+                'Chế độ 1: Đối chứng Pooled Geometric Mean (GM), Sensitivity, Specificity, Balanced Accuracy, FOG F1 và ROC-AUC giữa các mô hình.'
             )
             self.gmplot.show_figure(grouped_chart(
                 runs,
-                ['geometric_mean', 'sensitivity', 'specificity', 'balanced_accuracy', 'fog_f1'],
-                'Geometric Mean (GM) & Các chỉ số liên quan (%)',
+                ['geometric_mean', 'sensitivity', 'specificity', 'balanced_accuracy', 'fog_f1', 'macro_roc_auc', 'pooled_roc_auc'],
+                'Geometric Mean (GM), ROC-AUC & Các chỉ số liên quan (%)',
                 percent=True,
             ))
         elif mode == 1:
@@ -1245,8 +1764,7 @@ class MainWindow(QMainWindow):
             idx = max(0, self.gmrun.currentIndex())
             run = runs[idx]
             self.gmnote.setText(
-                f'Chế độ 3 ({run.name}): Đối chứng giữa Inner SGKF GM_Fold_Mean (Bước 3–4: trung bình Sens & Spec qua các inner folds), '
-                'Inner GM_Pooled và kết quả Outer Test GM (Bước 6) cùng cặp siêu tham số (C, gamma) được chọn ở Bước 5.'
+                f'Chế độ 3 ({run.name}): Đối chứng giữa Inner SGKF GM_Fold_Mean, Inner GM_Pooled và Outer Test GM cùng siêu tham số (C, gamma).'
             )
             self.gmplot.show_figure(gm_inner_vs_outer_chart(run))
 
@@ -1259,7 +1777,7 @@ class MainWindow(QMainWindow):
                     r.name,
                     fi.subject,
                     r.settings.get('class_weight', 'balanced'),
-                    r.settings.get('selection_metric', 'gm'),
+                    r.settings.get('calibration_mode', r.settings.get('selection_metric', 'gm')),
                     fi.c_val,
                     fi.gamma_val,
                     fi.inner_gm_fold_mean,
@@ -1267,13 +1785,14 @@ class MainWindow(QMainWindow):
                     fi.sensitivity,
                     fi.specificity,
                     fi.geometric_mean,
+                    fi.roc_auc,
                     macro_gm,
                     r.values.get('geometric_mean'),
                 ))
         headers = [
-            'Kết quả', 'Subject', 'Class Weight', 'Selection Metric', 'Selected C', 'Selected Gamma',
+            'Kết quả', 'Subject', 'Class Weight', 'Mode', 'Selected C', 'Selected Gamma',
             'Inner GM (Fold-Mean %)', 'Inner GM (Pooled %)', 'Outer Sens (%)', 'Outer Spec (%)',
-            'Outer Subject GM (%)', 'Macro Mean GM (%)', 'Pooled Run GM (%)',
+            'Outer Subject GM (%)', 'Outer ROC-AUC', 'Macro Mean GM (%)', 'Pooled Run GM (%)',
         ]
         self.gmtable.setSortingEnabled(False)
         self.gmtable.setRowCount(len(rows))
@@ -1287,11 +1806,14 @@ class MainWindow(QMainWindow):
                 elif j == 4:
                     num = _safe_float(val)
                     item = NumericItem(f'{num:g}' if num is not None else 'N/A', num)
+                elif j == 11:
+                    num = _safe_float(val)
+                    item = NumericItem(f'{num:.4f}' if num is not None else 'N/A', num)
                 else:
                     num = _safe_float(val)
                     pct = num * 100.0 if num is not None else None
                     item = NumericItem(f'{pct:.2f}' if pct is not None else 'N/A', pct)
-                item.setTextAlignment(Qt.AlignLeft if j < 4 else Qt.AlignRight | Qt.AlignVCenter)
+                item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter if j < 4 else Qt.AlignRight | Qt.AlignVCenter)
                 self.gmtable.setItem(i, j, item)
         self.gmtable.resizeColumnsToContents()
         self.gmtable.setSortingEnabled(True)
@@ -1318,19 +1840,18 @@ class MainWindow(QMainWindow):
         self.cfssort.setEnabled(mode == 0)
 
         if run is None:
-            self.cfsnote.setText('Thêm kết quả train có bật --cfs (hoặc tích chọn CFS trên GUI) để xem danh sách đặc trưng được chọn.')
+            self.cfsnote.setText('Thêm kết quả train có bật --cfs để xem danh sách đặc trưng được chọn.')
             self.cfsplot.show_figure(fig_base('Chưa có dữ liệu CFS'))
             self.cfstable.setRowCount(0)
             return
 
         folds_with_cfs = [fi for fi in run.fold_infos if fi.cfs_features]
-        total_raw = run.settings.get('n_features') or len(run.feature_names)
+        total_raw = run.config.get('n_features') or run.settings.get('n_features') or len(run.feature_names)
         if not folds_with_cfs:
             self.cfsnote.setText(
-                f'{run.name}: Lượt train này không bật CFS hoặc chưa lưu cfs_selected_features trong fold_xx/metrics.json '
-                f'(Tổng số đặc trưng đầu vào: {total_raw}).'
+                f'{run.name}: Chưa đọc được danh sách tên đặc trưng CFS (với gói Hybrid, hãy nạp trực tiếp thư mục đã giải nén chứa models/*.joblib; tổng đặc trưng đầu vào: {total_raw}).'
             )
-            self.cfsplot.show_figure(fig_base(f'{run.name} • Chưa bật bộ lọc CFS'))
+            self.cfsplot.show_figure(fig_base(f'{run.name} • Chưa có danh sách đặc trưng CFS'))
             self.cfstable.setRowCount(0)
             return
 
@@ -1343,9 +1864,9 @@ class MainWindow(QMainWindow):
 
         mean_selected = np.mean([len(fi.cfs_features) for fi in folds_with_cfs])
         self.cfsnote.setText(
-            f'{run.name} • CFS (Mazilu 2012 / Hall 1999): Giảm chiều từ {total_raw} đặc trưng gốc xuống trung bình '
-            f'{mean_selected:.1f} đặc trưng/fold (tối đa cấu hình: {run.settings.get("cfs_max_features", "?")}) '
-            f'trên {len(folds_with_cfs)} LOSO folds. Tổng số đặc trưng khác nhau xuất hiện ít nhất 1 fold: {len(counts)}.'
+            f'{run.name} • CFS: Giảm chiều từ {total_raw} đặc trưng gốc xuống trung bình '
+            f'{mean_selected:.1f} đặc trưng/fold trên {len(folds_with_cfs)} LOSO folds. '
+            f'Tổng số đặc trưng khác nhau xuất hiện ít nhất 1 fold: {len(counts)}.'
         )
         self.cfsplot.show_figure(cfs_frequency_chart(run, self.cfstop.value(), self.cfssort.currentText()))
 
@@ -1367,7 +1888,7 @@ class MainWindow(QMainWindow):
                     NumericItem(subjects_str),
                 ]
                 for col_idx, it in enumerate(row_items):
-                    it.setTextAlignment(Qt.AlignLeft if col_idx in (1, 4) else Qt.AlignRight | Qt.AlignVCenter)
+                    it.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter if col_idx in (1, 4) else Qt.AlignRight | Qt.AlignVCenter)
                     self.cfstable.setItem(row_idx, col_idx, it)
         else:
             f_idx = max(0, self.cfsfold.currentIndex())
@@ -1386,7 +1907,7 @@ class MainWindow(QMainWindow):
                     NumericItem(f'{cnt}/{len(folds_with_cfs)} ({pct:.1f}%)', pct),
                 ]
                 for col_idx, it in enumerate(row_items):
-                    it.setTextAlignment(Qt.AlignLeft if col_idx in (1, 2) else Qt.AlignRight | Qt.AlignVCenter)
+                    it.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter if col_idx in (1, 2) else Qt.AlignRight | Qt.AlignVCenter)
                     self.cfstable.setItem(row_idx, col_idx, it)
         self.cfstable.resizeColumnsToContents()
         self.cfstable.setSortingEnabled(True)
@@ -1418,20 +1939,11 @@ class MainWindow(QMainWindow):
         layout.addLayout(second)
         self.shapnote = QLabel()
         self.shapnote.setWordWrap(True)
-        self.shapnote.setStyleSheet('color:#475569;padding:5px')
+        self.shapnote.setStyleSheet('color:#334155;padding:6px;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:4px;')
         layout.addWidget(self.shapnote)
         self.shapplot = PlotPane()
         layout.addWidget(self.shapplot, 1)
         self.tabs.addTab(page, 'SHAP')
-        rocpage = QWidget()
-        roclayout = QVBoxLayout(rocpage)
-        self.roc_note = QLabel()
-        self.roc_note.setWordWrap(True)
-        self.roc_note.setStyleSheet('color:#92400e;padding:6px;background:#fff7ed;border-radius:4px')
-        roclayout.addWidget(self.roc_note)
-        self.rocplot = PlotPane()
-        roclayout.addWidget(self.rocplot, 1)
-        self.tabs.addTab(rocpage, 'ROC curve')
         self.shaprun.currentIndexChanged.connect(self.shap_run_changed)
         self.shapfold.currentIndexChanged.connect(self.shap_fold_changed)
         self.shapoutcome.currentIndexChanged.connect(self.shap_fold_changed)
@@ -1466,7 +1978,6 @@ class MainWindow(QMainWindow):
             self.shapfold.setCurrentIndex(previous)
         self.shapfold.blockSignals(False)
         self.shap_fold_changed()
-        self.draw_roc()
 
     def shap_fold_changed(self, *_):
         self.shapwindow.blockSignals(True)
@@ -1497,8 +2008,7 @@ class MainWindow(QMainWindow):
         self.shapnote.setText(
             f"{manifest.get('explainer', 'KernelExplainer')} · {shap_units(data)} · Lọc {len(indices)}/{len(data.samples)} mẫu SHAP; "
             f"outer test có {manifest.get('n_test_windows', '?')} cửa sổ · background {manifest.get('n_background', '?')} mẫu train · "
-            f"sampling={manifest.get('sampling', '?')} · nsamples={manifest.get('nsamples', '?')} · l1_reg={manifest.get('l1_reg', '?')}. "
-            'SHAP trên outer-test; thanh dài không có nghĩa feature tốt, SHAP=0 không chứng minh nhiễu. Không so trực tiếp độ lớn SHAP xác suất RF với decision score SVM.'
+            f"sampling={manifest.get('sampling', '?')} · nsamples={manifest.get('nsamples', '?')} · l1_reg={manifest.get('l1_reg', '?')}."
         )
         try:
             if mode == 3:
@@ -1517,40 +2027,73 @@ class MainWindow(QMainWindow):
         except (ValueError, TypeError, IndexError) as exc:
             self.shapplot.show_figure(fig_base(str(exc)))
 
-    def draw_roc(self):
+    def draw_roc(self, *_):
+        runs = getattr(self, '_active_runs', [])
+        mode_idx = self.rocmode.currentIndex()
+        mode_key = ('mean_loso', 'pooled', 'per_subject')[mode_idx]
+        self.roc_std_cb.setEnabled(mode_key == 'mean_loso')
+
+        if not runs:
+            self.roc_note.setText('Thêm ZIP hoặc thư mục kết quả train để vẽ đường cong ROC và so sánh AUC.')
+            self.rocplot.show_figure(fig_base('Chưa có dữ liệu ROC'))
+            self.roctable.setRowCount(0)
+            return
+
         try:
-            from sklearn.metrics import roc_curve, auc
-            datasets = getattr(self, 'current_shaps', [])
-            y_true = []
-            scores = []
-            for data in datasets:
-                for sample, score in zip(data.samples, data.scores):
-                    y_true.append(int(sample['Binary_Label']))
-                    scores.append(float(score))
-            y_true = np.asarray(y_true, dtype=int)
-            scores = np.asarray(scores, dtype=float)
-            if len(y_true) == 0 or len(np.unique(y_true)) < 2:
-                self.roc_note.setText('Chưa đủ dữ liệu của cả hai lớp để vẽ ROC. Hãy nạp kết quả SHAP có cả FOG và Non-FOG.')
-                self.rocplot.show_figure(fig_base('Không đủ dữ liệu để vẽ ROC'))
-                return
-            fpr, tpr, _ = roc_curve(y_true, scores)
-            score_auc = auc(fpr, tpr)
-            fig = fig_base('ROC Curve • ' + self.shaprun.currentText())
-            ax = fig.subplots()
-            ax.plot(fpr, tpr, linewidth=2, label=f'AUC = {score_auc:.4f}')
-            ax.plot([0, 1], [0, 1], linestyle='--', color='#64748b', label='Ngẫu nhiên (AUC = 0.5)')
-            ax.set_xlim(0, 1)
-            ax.set_ylim(0, 1.02)
-            ax.set_xlabel('False Positive Rate (1 − Specificity)')
-            ax.set_ylabel('True Positive Rate (Sensitivity)')
-            ax.grid(alpha=0.25)
-            ax.legend(loc='lower right')
-            self.roc_note.setText(
-                f'ROC tạm tính từ {len(y_true):,} mẫu được lưu trong dữ liệu SHAP của {len(datasets)} fold. '
-                'Nếu SHAP được tạo bằng sampling (đặc biệt errors-balanced), phân bố mẫu không đại diện toàn bộ outer-test; '
-                'AUC này chỉ để quan sát.'
-            )
+            fig = roc_comparison_chart(runs, mode=mode_key, show_std=self.roc_std_cb.isChecked())
             self.rocplot.show_figure(fig)
+
+            if mode_key == 'mean_loso':
+                self.roc_note.setText(
+                    'Chế độ 1 (Chuẩn LOSO): Nội suy đường ROC riêng cho từng bệnh nhân có cả FOG & Non-FOG (16 đối tượng) rồi lấy trung bình ± 1 SD.'
+                )
+            elif mode_key == 'pooled':
+                self.roc_note.setText(
+                    'Chế độ 2 (Pooled): Vẽ đường ROC gộp trên toàn bộ cửa sổ sensor-valid bằng decision_signal (xác suất Platt hoặc normalized margin).'
+                )
+            else:
+                self.roc_note.setText(
+                    'Chế độ 3: Đối chiếu ROC-AUC từng bệnh nhân giữa các mô hình (đường nét đứt tại 0.85 làm mốc tham khảo).'
+                )
+
+            headers = [
+                'Kết quả', 'Signal Type', 'Subjects (2 lớp)',
+                'Macro ROC-AUC', 'Std ROC-AUC', 'Median ROC-AUC',
+                'Macro PR-AUC', 'Pooled ROC-AUC', 'Pooled PR-AUC',
+            ]
+            self.roctable.setSortingEnabled(False)
+            self.roctable.setRowCount(len(runs))
+            self.roctable.setColumnCount(len(headers))
+            self.roctable.setHorizontalHeaderLabels(headers)
+            for i, r in enumerate(runs):
+                rd = r.roc_data
+                row_vals = [
+                    (r.name, 'str'),
+                    (rd.get('signal_type', 'N/A') if rd else 'N/A', 'str'),
+                    (rd.get('n_defined_subjects') if rd else sum(1 for fi in r.fold_infos if fi.roc_auc is not None), 'int'),
+                    (r.values.get('macro_roc_auc'), 'auc'),
+                    (rd.get('std_roc_auc') if rd else float('nan'), 'auc'),
+                    (r.values.get('median_roc_auc'), 'auc'),
+                    (r.values.get('macro_pr_auc'), 'auc'),
+                    (r.values.get('pooled_roc_auc'), 'auc'),
+                    (r.values.get('pooled_pr_auc'), 'auc'),
+                ]
+                for j, (val, kind) in enumerate(row_vals):
+                    if kind == 'str':
+                        item = NumericItem(str(val))
+                        item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+                    elif val is not None and math.isfinite(float(val)):
+                        num = float(val)
+                        text = f'{int(num)}' if kind == 'int' else f'{num:.4f}'
+                        item = NumericItem(text, num)
+                        item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    else:
+                        item = NumericItem('N/A')
+                        item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    self.roctable.setItem(i, j, item)
+            self.roctable.resizeColumnsToContents()
+            self.roctable.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+            self.roctable.setSortingEnabled(True)
         except Exception as exc:
             self.roc_note.setText('Không thể tính ROC: ' + str(exc))
             self.rocplot.show_figure(fig_base('Không thể tính ROC'))
@@ -1564,7 +2107,7 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
-    app.setStyle('Fusion')
+    apply_light_theme(app)
     window = MainWindow()
     window.show()
     paths = [arg for arg in sys.argv[1:] if not arg.startswith('--')]
