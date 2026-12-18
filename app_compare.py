@@ -16,7 +16,7 @@ from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QListWidget, QListWidgetItem, QPushButton, QLabel, QComboBox,
-    QTabWidget, QTableWidget, QTableWidgetItem, QFileDialog,
+    QTabWidget, QTableView, QTableWidget, QTableWidgetItem, QFileDialog,
     QMessageBox, QCheckBox, QScrollArea, QAbstractItemView, QSpinBox, QHeaderView,
 )
 
@@ -323,17 +323,7 @@ def _load_hybrid_run(name, parent, root, summary, read_json, read_bytes, path, a
                             feat_names = list(bundle['imputer'].feature_names_in_)
                     except Exception:
                         pass
-            if archive is None:
-                jb_path = (path / root / 'models' / f'outer_{fold_no:02d}_{subj}.joblib') if root else (path / 'models' / f'outer_{fold_no:02d}_{subj}.joblib')
-                if jb_path.is_file():
-                    try:
-                        import joblib
-                        bundle = joblib.load(jb_path)
-                        cfs_features = list(bundle.get('selected_feature_names', []))
-                        if not feat_names and 'imputer' in bundle and hasattr(bundle['imputer'], 'feature_names_in_'):
-                            feat_names = list(bundle['imputer'].feature_names_in_)
-                    except Exception:
-                        pass
+
             in_mean, in_pool = inner_best.get(subj, (None, None))
             fold_infos.append(FoldInfo(
                 fold_name=fold_dir,
@@ -603,28 +593,40 @@ def shap_units(data):
     return data.manifest.get('score_units', 'SVM decision score')
 
 
-def model_label(run):
-    base = run.settings.get('model_name') or ('Random Forest' if run.settings.get('model_type') == 'rf' else 'SVM')
+def model_label(run, compact=False):
+    raw_name = run.settings.get('model_name') or ('Random Forest' if run.settings.get('model_type') == 'rf' else 'SVM')
+    if compact and raw_name.startswith('FoG-STAR Hybrid'):
+        ver = run.settings.get('trainer_version') or ''
+        ver_short = ver.rsplit('-', 1)[-1] if '-' in ver else ver
+        base = f'Hybrid {ver_short}'.strip()
+    else:
+        base = raw_name
+
     extras = []
     if run.settings.get('calibration_mode'):
         extras.append(str(run.settings['calibration_mode']))
     if run.settings.get('k_grid'):
-        extras.append('k=' + '/'.join(str(k) for k in run.settings['k_grid']))
+        kg = [str(k) for k in run.settings['k_grid']]
+        if compact and len(kg) >= 3:
+            extras.append(f'k={kg[0]}–{kg[-1]}')
+        else:
+            extras.append('k=' + '/'.join(kg))
     elif run.settings.get('cfs'):
         extras.append(f"CFS≤{run.settings.get('cfs_max_features', 30)}")
     if run.settings.get('selection_metric'):
-        extras.append(str(run.settings.get('selection_metric')).upper())
+        extras.append(str(run.settings['selection_metric']).upper())
     med_sum = run.settings.get('median_filter_summary')
     med = run.settings.get('median_filter_window') or (run.settings.get('versions') or {}).get('median_filter')
     if med_sum:
-        extras.append(f'Med {med_sum}')
+        med_txt = str(med_sum).replace(' (inner-CV)', '').replace(' (grid)', '') if compact else str(med_sum)
+        extras.append(f'Med {med_txt}')
     elif med and int(med) > 1:
         extras.append(f'Med{int(med)}')
     return base + (' [' + ', '.join(extras) + ']' if extras else '')
 
 
 def fig_base(title):
-    f = Figure(figsize=(12, 6), dpi=100, layout='constrained', facecolor='#ffffff')
+    f = Figure(figsize=(11.5, 4.8), dpi=100, layout='constrained', facecolor='#ffffff')
     f.suptitle(title, fontsize=13, fontweight='bold', color='#183153')
     return f
 
@@ -1013,13 +1015,13 @@ class ViewToolbar(NavigationToolbar2QT):
 class PlotPane(QWidget):
     def __init__(self):
         super().__init__()
-        self.layout = QVBoxLayout(self)
-        self.layout.setContentsMargins(0, 0, 0, 0)
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
         self.figure = None
 
     def show_figure(self, figure):
-        while self.layout.count():
-            item = self.layout.takeAt(0)
+        while self._layout.count():
+            item = self._layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
                 widget.hide()
@@ -1030,13 +1032,14 @@ class PlotPane(QWidget):
         self.figure = figure
         canvas = FigureCanvasQTAgg(figure)
         dpi = figure.get_dpi()
-        canvas.setMinimumSize(int(figure.get_figwidth() * dpi * 0.75), int(figure.get_figheight() * dpi))
-        self.layout.addWidget(ViewToolbar(canvas, self))
+        min_h = int(figure.get_figheight() * dpi * (0.68 if figure.get_figheight() <= 6.2 else 1.0))
+        canvas.setMinimumSize(int(figure.get_figwidth() * dpi * 0.65), min_h)
+        self._layout.addWidget(ViewToolbar(canvas, self))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         scroll.setWidget(canvas)
-        self.layout.addWidget(scroll, 1)
+        self._layout.addWidget(scroll, 1)
         canvas.draw()
         scroll.verticalScrollBar().setValue(0)
 
@@ -1044,12 +1047,165 @@ class PlotPane(QWidget):
 class NumericItem(QTableWidgetItem):
     def __init__(self, text, number=None):
         super().__init__(text)
-        self.number = number
+        if number is not None:
+            try:
+                f = float(number)
+                self.number = f if math.isfinite(f) else None
+            except (ValueError, TypeError):
+                self.number = None
+        else:
+            self.number = None
 
     def __lt__(self, other):
-        if isinstance(other, NumericItem) and self.number is not None and other.number is not None:
-            return self.number < other.number
-        return super().__lt__(other)
+        if isinstance(other, NumericItem):
+            a, b = self.number, other.number
+            if a is not None and b is not None:
+                return a < b
+            if a is not None and b is None:
+                return True
+            if a is None and b is not None:
+                return False
+        other_text = other.text() if isinstance(other, QTableWidgetItem) else str(other)
+        return self.text().lower() < other_text.lower()
+
+
+class FrozenTableWidget(QTableWidget):
+    """QTableWidget đóng băng n_frozen cột đầu (ví dụ: cột 'Kết quả')."""
+
+    def __init__(self, n_frozen: int = 1, parent=None):
+        super().__init__(parent)
+        self.n_frozen = n_frozen
+        self.setAlternatingRowColors(True)
+        self.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.setWordWrap(True)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+
+        self.frozen_view = QTableView(self)
+        self.frozen_view.setModel(self.model())
+        self.frozen_view.setSelectionModel(self.selectionModel())
+        self.frozen_view.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.frozen_view.setFocusPolicy(Qt.NoFocus)
+        self.frozen_view.setAlternatingRowColors(True)
+        self.frozen_view.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.frozen_view.setWordWrap(True)
+        self.frozen_view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.frozen_view.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.frozen_view.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.frozen_view.setStyleSheet(
+            'QTableView { background-color: #ffffff; alternate-background-color: #f1f5f9; '
+            'color: #0f172a; border: none; border-right: 2px solid #94a3b8; }'
+        )
+
+        self.frozen_view.verticalHeader().hide()
+        self.frozen_view.horizontalHeader().setSectionResizeMode(QHeaderView.Fixed)
+        self.frozen_view.horizontalHeader().setSectionsClickable(True)
+        self.frozen_view.horizontalHeader().setSortIndicatorShown(True)
+        self.frozen_view.horizontalHeader().sectionClicked.connect(self._on_frozen_header_clicked)
+
+        self.viewport().stackUnder(self.frozen_view)
+
+        self.horizontalHeader().sectionResized.connect(self._update_section_width)
+        self.horizontalHeader().geometriesChanged.connect(self._sync_frozen_geometry)
+        self.verticalHeader().sectionResized.connect(self._update_section_height)
+        self.frozen_view.verticalScrollBar().valueChanged.connect(self.verticalScrollBar().setValue)
+        self.verticalScrollBar().valueChanged.connect(self.frozen_view.verticalScrollBar().setValue)
+        self.horizontalHeader().sortIndicatorChanged.connect(self._sync_sort_indicator)
+        self.frozen_view.hide()
+
+    def _on_frozen_header_clicked(self, logical_index: int):
+        if not self.isSortingEnabled():
+            return
+        cur_col = self.horizontalHeader().sortIndicatorSection()
+        cur_order = self.horizontalHeader().sortIndicatorOrder()
+        new_order = (
+            Qt.DescendingOrder
+            if (cur_col == logical_index and cur_order == Qt.AscendingOrder)
+            else Qt.AscendingOrder
+        )
+        self.sortItems(logical_index, new_order)
+        self.horizontalHeader().setSortIndicator(logical_index, new_order)
+
+    def _sync_sort_indicator(self, logical_index: int, order):
+        hdr = self.frozen_view.horizontalHeader()
+        hdr.blockSignals(True)
+        hdr.setSortIndicator(logical_index, order)
+        hdr.blockSignals(False)
+        QTimer.singleShot(0, self._sync_frozen_geometry)
+
+    def _update_section_width(self, logical_index: int, _old_size: int, new_size: int):
+        if logical_index < self.n_frozen:
+            self.frozen_view.setColumnWidth(logical_index, new_size)
+            self._sync_frozen_geometry()
+
+    def _update_section_height(self, logical_index: int, _old_size: int, new_size: int):
+        self.frozen_view.setRowHeight(logical_index, new_size)
+
+    def sync_frozen(self):
+        col_count = self.columnCount()
+        row_count = self.rowCount()
+        if col_count == 0 or row_count == 0:
+            self.frozen_view.hide()
+            return
+        n_keep = min(self.n_frozen, col_count)
+        self.frozen_view.horizontalHeader().setDefaultAlignment(
+            self.horizontalHeader().defaultAlignment()
+        )
+        for col in range(col_count):
+            self.frozen_view.setColumnHidden(col, col >= n_keep)
+        for col in range(n_keep):
+            self.frozen_view.setColumnWidth(col, self.columnWidth(col))
+        self.frozen_view.show()
+        self._sync_frozen_geometry()
+
+    def _sync_frozen_geometry(self):
+        col_count = self.columnCount()
+        row_count = self.rowCount()
+        if col_count == 0 or row_count == 0:
+            self.frozen_view.hide()
+            return
+        n_keep = min(self.n_frozen, col_count)
+        hh = self.horizontalHeader().height()
+        if hh > 0:
+            self.frozen_view.horizontalHeader().setFixedHeight(hh)
+        for r in range(row_count):
+            self.frozen_view.setRowHeight(r, self.rowHeight(r))
+        frozen_w = sum(self.columnWidth(c) for c in range(n_keep))
+        self.frozen_view.setGeometry(
+            self.verticalHeader().width() + self.frameWidth(),
+            self.frameWidth(),
+            frozen_w,
+            self.viewport().height() + hh,
+        )
+        self.frozen_view.show()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sync_frozen_geometry()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._sync_frozen_geometry)
+
+    def moveCursor(self, cursorAction, modifiers):
+        current = super().moveCursor(cursorAction, modifiers)
+        if (
+            cursorAction == QAbstractItemView.MoveLeft
+            and current.column() >= self.n_frozen
+            and self.visualRect(current).topLeft().x() < self.frozen_view.width()
+        ):
+            new_value = (
+                self.horizontalScrollBar().value()
+                + self.visualRect(current).topLeft().x()
+                - self.frozen_view.width()
+            )
+            self.horizontalScrollBar().setValue(new_value)
+        return current
+
+    def scrollTo(self, index, hint=QAbstractItemView.EnsureVisible):
+        if index.column() >= self.n_frozen:
+            super().scrollTo(index, hint)
 
 
 def apply_light_theme(app: QApplication):
@@ -1161,10 +1317,11 @@ QTabBar::tab:hover:!selected {
     background-color: #edf2f7;
     color: #0f172a;
 }
-QTableWidget {
+QTableWidget, QTableView {
     background-color: #ffffff;
     alternate-background-color: #f1f5f9;
     color: #0f172a;
+    font-size: 12px;
     gridline-color: #e2e8f0;
     border: 1px solid #cbd5e1;
     selection-background-color: #dbeafe;
@@ -1173,8 +1330,9 @@ QTableWidget {
 QHeaderView::section {
     background-color: #e2e8f0;
     color: #0f172a;
+    font-size: 12px;
     font-weight: 600;
-    padding: 6px 8px;
+    padding: 5px 6px;
     border: none;
     border-right: 1px solid #cbd5e1;
     border-bottom: 1px solid #cbd5e1;
@@ -1198,19 +1356,19 @@ class MainWindow(QMainWindow):
         self.loading = False
         self.loader = None
         self.setWindowTitle('FOG Compare — GM, CFS & ROC-AUC Edition')
-        self.resize(1440, 860)
+        self.resize(1540, 880)
         self.setAcceptDrops(True)
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
         title = QLabel('FOG Compare')
-        title.setStyleSheet('font-size:24px;font-weight:700;color:#183153;')
+        title.setStyleSheet('font-size:22px;font-weight:700;color:#183153;')
         layout.addWidget(title)
         split = QSplitter()
         layout.addWidget(split, 1)
         left = QWidget()
-        left.setMinimumWidth(245)
-        left.setMaximumWidth(310)
+        left.setMinimumWidth(230)
+        left.setMaximumWidth(285)
         sidebar = QVBoxLayout(left)
         self.zipbutton = QPushButton('+ Thêm ZIP')
         self.zipbutton.clicked.connect(self.add_zip)
@@ -1222,6 +1380,7 @@ class MainWindow(QMainWindow):
         lbl_pick.setStyleSheet('font-weight:600;color:#1e293b;margin-top:6px;')
         sidebar.addWidget(lbl_pick)
         self.list = QListWidget()
+        self.list.setTextElideMode(Qt.ElideMiddle)
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.list.itemChanged.connect(self.refresh)
         sidebar.addWidget(self.list, 1)
@@ -1247,9 +1406,8 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         content.addWidget(self.tabs, 1)
 
-        self.table = QTableWidget()
-        self.table.setAlternatingRowColors(True)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table = FrozenTableWidget(n_frozen=1)
+        self.table.setWordWrap(True)
         self.tabs.addTab(self.table, 'Bảng số liệu')
 
         self.metricsplot = PlotPane()
@@ -1314,15 +1472,14 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Vertical)
         self.rocplot = PlotPane()
         splitter.addWidget(self.rocplot)
-        self.roctable = QTableWidget()
-        self.roctable.setAlternatingRowColors(True)
-        self.roctable.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.roctable = FrozenTableWidget(n_frozen=1)
         splitter.addWidget(self.roctable)
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(0, 5)
+        splitter.setStretchFactor(1, 2)
         roclayout.addWidget(splitter, 1)
 
         self.tabs.addTab(rocpage, 'ROC curve & AUC')
+
         self.rocmode.currentIndexChanged.connect(self.draw_roc)
         self.roc_std_cb.toggled.connect(self.draw_roc)
 
@@ -1458,9 +1615,7 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Vertical)
         self.gmplot = PlotPane()
         splitter.addWidget(self.gmplot)
-        self.gmtable = QTableWidget()
-        self.gmtable.setAlternatingRowColors(True)
-        self.gmtable.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.gmtable = FrozenTableWidget(n_frozen=2)
         splitter.addWidget(self.gmtable)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
@@ -1621,6 +1776,7 @@ class MainWindow(QMainWindow):
         if not runs:
             self.summary.setText('Thêm ZIP hoặc thư mục kết quả train.')
             self.table.setRowCount(0)
+            self.table.sync_frozen()
             for pane in [self.metricsplot, self.cmplot, self.deltaplot]:
                 pane.show_figure(fig_base('Chọn kết quả để xem'))
             self.draw_roc()
@@ -1662,15 +1818,34 @@ class MainWindow(QMainWindow):
         columns = ['Run', 'Model', 'N_Windows', 'N_Features'] + COUNTS + RATE_METRICS + [
             'Delta_FP', 'Delta_FN', 'Delta_GM', 'Delta_AUC', 'Delta_sensitivity', 'FP_reduction_percent']
         titles = {
-            'Run': 'Kết quả', 'Model': 'Model', 'N_Windows': 'Cửa sổ', 'N_Features': 'Features (Gốc → CFS)',
-            'Delta_FP': 'ΔFP', 'Delta_FN': 'ΔFN', 'Delta_GM': 'ΔGM (điểm %)',
-            'Delta_AUC': 'ΔMacro AUC (điểm %)', 'Delta_sensitivity': 'ΔSensitivity (điểm %)', 'FP_reduction_percent': 'Giảm FP (%)',
+            'Run': 'Kết quả',
+            'Model': 'Model',
+            'N_Windows': 'Cửa sổ\n(N)',
+            'N_Features': 'Features\n(Gốc → CFS)',
+            'sensitivity': 'Sens /\nRecall (%)',
+            'specificity': 'Spec\n(%)',
+            'geometric_mean': 'GM\n(%)',
+            'ppv': 'PPV /\nPrec (%)',
+            'npv': 'NPV\n(%)',
+            'accuracy': 'Acc\n(%)',
+            'fog_f1': 'FOG F1\n(%)',
+            'balanced_accuracy': 'Bal. Acc\n(%)',
+            'youden_index': 'Youden\n(%)',
+            'macro_roc_auc': 'Macro\nAUC (%)',
+            'pooled_roc_auc': 'Pooled\nAUC (%)',
+            'Delta_FP': 'ΔFP',
+            'Delta_FN': 'ΔFN',
+            'Delta_GM': 'ΔGM\n(điểm %)',
+            'Delta_AUC': 'ΔAUC\n(điểm %)',
+            'Delta_sensitivity': 'ΔSens\n(điểm %)',
+            'FP_reduction_percent': 'Giảm FP\n(%)',
         }
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(runs))
         self.table.setColumnCount(len(columns))
-        self.table.setHorizontalHeaderLabels([
-            titles.get(c, LABELS.get(c, c)) + (' (%)' if c in RATE_METRICS else '') for c in columns])
+        self.table.setHorizontalHeaderLabels([titles.get(c, LABELS.get(c, c)) for c in columns])
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignCenter)
+
         for i, run in enumerate(runs):
             n_feat_raw = run.config.get('n_features') or run.settings.get('n_features') or len(run.feature_names)
             cfs_counts = [len(fi.cfs_features) for fi in run.fold_infos if fi.cfs_features]
@@ -1681,10 +1856,13 @@ class MainWindow(QMainWindow):
                 feat_text = f"{n_feat_raw} → k∈{run.settings['k_grid']}"
             else:
                 feat_text = f'{n_feat_raw}' if n_feat_raw else 'N/A'
+
+            full_model = model_label(run, compact=False)
+            short_model = model_label(run, compact=True)
             row = dict(
                 run.values,
                 Run=run.name,
-                Model=model_label(run),
+                Model=short_model,
                 N_Windows=run.n,
                 N_Features=feat_text,
                 Delta_FP=run.values['FP'] - base.values['FP'],
@@ -1710,13 +1888,38 @@ class MainWindow(QMainWindow):
                     else:
                         text = f'{number:+.2f}' if column.startswith('Delta_') else f'{number:.2f}'
                 item = NumericItem(text, number)
-                item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter if column in ('Run', 'Model', 'N_Features') else Qt.AlignRight | Qt.AlignVCenter)
+                if column == 'Run':
+                    item.setToolTip(f'{run.name}\n{run.source}')
+                elif column == 'Model':
+                    item.setToolTip(full_model)
+                elif column == 'N_Features':
+                    item.setToolTip(feat_text)
+                item.setTextAlignment(
+                    Qt.AlignLeft | Qt.AlignVCenter if column in ('Run', 'Model', 'N_Features') else Qt.AlignRight | Qt.AlignVCenter
+                )
                 if column in ['Delta_FP', 'Delta_FN', 'Delta_GM', 'Delta_AUC', 'Delta_sensitivity'] and number is not None and number != 0:
                     good = number < 0 if column in ['Delta_FP', 'Delta_FN'] else number > 0
                     item.setForeground(QColor('#047857' if good else '#b91c1c'))
                 self.table.setItem(i, j, item)
+
         self.table.resizeColumnsToContents()
+        for j, column in enumerate(columns):
+            w = self.table.columnWidth(j)
+            if column == 'Run':
+                self.table.setColumnWidth(j, min(max(w + 12, 180), 250))
+            elif column == 'Model':
+                self.table.setColumnWidth(j, min(max(w + 12, 165), 220))
+            elif column == 'N_Features':
+                self.table.setColumnWidth(j, min(max(w + 10, 95), 125))
+            elif column in COUNTS:
+                self.table.setColumnWidth(j, max(w + 8, 50))
+            else:
+                self.table.setColumnWidth(j, min(max(w + 10, 66), 92))
+
+        self.table.resizeRowsToContents()
         self.table.setSortingEnabled(True)
+        self.table.sync_frozen()
+        QTimer.singleShot(0, self.table.sync_frozen)
 
     def refresh_gm_and_cfs_runs(self, runs):
         self._active_runs = runs
@@ -1740,6 +1943,7 @@ class MainWindow(QMainWindow):
             self.gmnote.setText('Thêm kết quả train để đối chứng Geometric Mean (GM = sqrt(Sensitivity × Specificity)).')
             self.gmplot.show_figure(fig_base('Chưa có dữ liệu GM'))
             self.gmtable.setRowCount(0)
+            self.gmtable.sync_frozen()
             return
 
         mode = self.gmmode.currentIndex()
@@ -1816,7 +2020,12 @@ class MainWindow(QMainWindow):
                 item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter if j < 4 else Qt.AlignRight | Qt.AlignVCenter)
                 self.gmtable.setItem(i, j, item)
         self.gmtable.resizeColumnsToContents()
+        self.gmtable.setColumnWidth(0, min(max(self.gmtable.columnWidth(0) + 12, 160), 250))
+        self.gmtable.setColumnWidth(1, max(self.gmtable.columnWidth(1) + 8, 62))
+        self.gmtable.resizeRowsToContents()
         self.gmtable.setSortingEnabled(True)
+        self.gmtable.sync_frozen()
+        QTimer.singleShot(0, self.gmtable.sync_frozen)
 
     def cfs_run_changed(self, *_):
         runs = getattr(self, '_active_runs', [])
@@ -2037,8 +2246,8 @@ class MainWindow(QMainWindow):
             self.roc_note.setText('Thêm ZIP hoặc thư mục kết quả train để vẽ đường cong ROC và so sánh AUC.')
             self.rocplot.show_figure(fig_base('Chưa có dữ liệu ROC'))
             self.roctable.setRowCount(0)
+            self.roctable.sync_frozen()
             return
-
         try:
             fig = roc_comparison_chart(runs, mode=mode_key, show_std=self.roc_std_cb.isChecked())
             self.rocplot.show_figure(fig)
@@ -2091,12 +2300,20 @@ class MainWindow(QMainWindow):
                         item = NumericItem('N/A')
                         item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     self.roctable.setItem(i, j, item)
+            self.roctable.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
             self.roctable.resizeColumnsToContents()
-            self.roctable.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+            self.roctable.setColumnWidth(0, min(max(self.roctable.columnWidth(0) + 12, 180), 270))
+            for col_i in range(1, len(headers)):
+                self.roctable.setColumnWidth(col_i, max(self.roctable.columnWidth(col_i) + 10, 92))
+            self.roctable.resizeRowsToContents()
             self.roctable.setSortingEnabled(True)
+            self.roctable.sync_frozen()
+            QTimer.singleShot(0, self.roctable.sync_frozen)
         except Exception as exc:
             self.roc_note.setText('Không thể tính ROC: ' + str(exc))
             self.rocplot.show_figure(fig_base('Không thể tính ROC'))
+            self.roctable.setRowCount(0)
+            self.roctable.sync_frozen()
 
     def closeEvent(self, event):
         if self.loading:
